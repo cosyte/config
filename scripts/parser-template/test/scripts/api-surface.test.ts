@@ -2,8 +2,10 @@
  * The export-surface records under `release/` agree with a fresh build of the declarations, one
  * record per entry point, and the check names a drift without rewriting anything.
  *
- * The declarations are built by the real `tsup` with this repository's config into a throwaway
- * directory, so the test never reads a `dist/` left over from another run and never clobbers one.
+ * The check is `cosyte-api-surface` from `@cosyte/script-utils`, the package script `api-surface`
+ * runs. The declarations are built by the real `tsup` with this repository's config into a
+ * throwaway directory, so the test never reads a `dist/` left over from another run and never
+ * clobbers one.
  *
  * SECURITY: every subprocess call uses spawnSync with array args. No exec, no shell form.
  */
@@ -17,8 +19,8 @@ import { dirname, join } from "node:path";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const REPO_ROOT = join(import.meta.dirname, "..", "..");
-const TSX_BIN = join(REPO_ROOT, "node_modules", ".bin", "tsx");
-const SCRIPT = join(REPO_ROOT, "scripts", "api-surface.ts");
+/** The bin, read from the package's own `bin` map and run with this Node, never a shell shim. */
+const BIN = sharedBin("cosyte-api-surface");
 /** A build plus a script run are well over the suite's default timeout. */
 const TIMEOUT = 180_000;
 
@@ -43,6 +45,19 @@ function tsupBin(): string {
   return join(dirname(manifestPath), entry);
 }
 
+/** A bin of `@cosyte/script-utils`, as its manifest names it. */
+function sharedBin(name: string): string {
+  // The package exports no `./package.json`, so its manifest is found beside its main entry.
+  const manifestPath = join(
+    dirname(createRequire(import.meta.url).resolve("@cosyte/script-utils")),
+    "package.json",
+  );
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { bin?: Record<string, string> };
+  const entry = manifest.bin?.[name];
+  if (entry === undefined) throw new Error(`${manifestPath} declares no ${name} bin`);
+  return join(dirname(manifestPath), entry);
+}
+
 let out: string;
 
 beforeAll(() => {
@@ -62,8 +77,8 @@ afterAll(() => {
 /** Run the check for one entry point against the fresh build, with a record of its own choice. */
 function check(entry: string, record: string): { status: number | null; output: string } {
   const r = spawnSync(
-    TSX_BIN,
-    [SCRIPT, "--entry", entry, "--declarations", join(out, `${entry}.d.ts`), "--inventory", record],
+    process.execPath,
+    [BIN, "--entry", entry, "--declarations", join(out, `${entry}.d.ts`), "--inventory", record],
     { cwd: REPO_ROOT, encoding: "utf8", timeout: TIMEOUT },
   );
   return { status: r.status, output: `${r.stdout ?? ""}${r.stderr ?? ""}` };

@@ -177,6 +177,7 @@ describe("the tarball a consumer installs", () => {
       "./changes": { types: "./changes.d.ts", default: "./changes.js" },
       "./docs-content": { types: "./docs-content.d.ts", default: "./docs-content.js" },
       "./release-pr": { types: "./release-pr.d.ts", default: "./release-pr.js" },
+      "./api-surface": { types: "./api-surface.d.ts", default: "./api-surface.js" },
     });
   });
 
@@ -184,7 +185,7 @@ describe("the tarball a consumer installs", () => {
     const manifest = JSON.parse(readFileSync(join(installed, "package.json"), "utf8")) as {
       bin: Record<string, string>;
     };
-    expect(Object.keys(manifest.bin).length).toBe(12);
+    expect(Object.keys(manifest.bin).length).toBe(13);
     for (const target of Object.values(manifest.bin)) {
       expect(existsSync(join(installed, target)), `${target} is not in the tarball`).toBe(true);
     }
@@ -241,6 +242,22 @@ describe("the tarball a consumer installs", () => {
     );
     expect(probe.code, probe.out).toBe(0);
     expect(probe.out.trim()).toBe("6 7 true");
+  });
+
+  it("ships the export-surface check and its declarations, and runs it from the tarball", () => {
+    for (const file of ["api-surface.js", "api-surface.d.ts", "bin/cosyte-api-surface.js"]) {
+      expect(existsSync(join(installed, file)), `${file} is not in the tarball`).toBe(true);
+    }
+    const probe = inConsumer(
+      [
+        'import { entryPoints } from "@cosyte/script-utils/api-surface";',
+        'const found = entryPoints({ name: "@cosyte/demo", exports: { ".": { types: "./a.d.ts" } } });',
+        "console.log(found.length, found[0].inventory);",
+        "",
+      ].join("\n"),
+    );
+    expect(probe.code, probe.out).toBe(0);
+    expect(probe.out.trim()).toBe("1 release/public-api.json");
   });
 
   it("ships the release pull request check and its declarations, and runs it from the tarball", () => {

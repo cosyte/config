@@ -11,7 +11,16 @@
  */
 
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
@@ -36,6 +45,7 @@ const GATE_BINS = [
   "cosyte-ratchet",
   "cosyte-docs-content",
   "cosyte-release-pr",
+  "cosyte-api-surface",
 ];
 
 let root: string;
@@ -321,6 +331,41 @@ describe("cosyte-release-pr reaches its check", () => {
   });
 });
 
+describe("cosyte-api-surface reaches its check", () => {
+  it("exits 0 on a record that matches, 1 on drift, and 2 with nothing to read", () => {
+    const manifest = JSON.stringify({
+      name: "@cosyte/demo",
+      exports: { ".": { types: "./dist/index.d.ts" } },
+    });
+    const dir = fixture("api-surface", {
+      "package.json": manifest,
+      "dist/index.d.ts": "export declare const DEMO: 1;\n",
+    });
+    const typescript = dirname(createRequire(import.meta.url).resolve("typescript/package.json"));
+    mkdirSync(join(dir, "node_modules"), { recursive: true });
+    symlinkSync(typescript, join(dir, "node_modules", "typescript"), "junction");
+    mkdirSync(join(dir, "release"));
+
+    const wrote = run("cosyte-api-surface", ["--write"], dir);
+    expect(wrote.code, wrote.out).toBe(0);
+    const clean = run("cosyte-api-surface", [], dir);
+    expect(clean.code, clean.out).toBe(0);
+    expect(clean.stdout).toContain("OK: public export surface matches");
+
+    writeFileSync(join(dir, "dist", "index.d.ts"), "export declare const DEMO: 2;\n");
+    const drift = run("cosyte-api-surface", [], dir);
+    expect(drift.code, drift.out).toBe(1);
+    expect(drift.stderr).toContain("changed: DEMO type");
+
+    rmSync(join(dir, "dist"), { recursive: true });
+    const absent = run("cosyte-api-surface", [], dir);
+    expect(absent.code, absent.out).toBe(2);
+    expect(absent.stderr).toContain("declarations not found");
+    expect(run("cosyte-api-surface", [], fixture("no-manifest", { "a.txt": "a\n" })).code).toBe(2);
+    expect(run("script-utils", ["api-surface", "--entry", "nope"], dir).code).toBe(2);
+  });
+});
+
 describe("script-utils, the dispatcher npx runs by the package's name", () => {
   it("lists every command with --help, and exits 2 with none", () => {
     const help = run("script-utils", ["--help"], root);
@@ -337,6 +382,7 @@ describe("script-utils, the dispatcher npx runs by the package's name", () => {
       "ratchet",
       "docs-content",
       "release-pr",
+      "api-surface",
     ]) {
       expect(help.out, command).toContain(command);
     }

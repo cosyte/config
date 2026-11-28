@@ -145,10 +145,13 @@ pnpm exec cosyte-ratchet check --skip coverage --base origin/main
 `full` writes `reports/mutation/mutation.json`, the report the floor file's mutation score is read
 from. `changed` mutates only the changed lines of each changed file: it hands Stryker one mutation
 range per run of lines the change added or edited (`src/a.ts:3-5`), read from the same zero-context
-diff the ratchet reads, and Stryker mutates what lies wholly inside a range. A mutant that reaches
-past the changed lines, such as the body of a function around an edited statement, is not mutated;
-the run counts those for each file. Lines only deleted add no mutant. It writes `reports/mutation/changed.json` beside the full report, so a run over a few
-files is never read as the whole package's score. A change with no changed source file starts no run: it writes an
+diff the ratchet reads, and Stryker mutates only the mutants that lie wholly inside a range. A
+mutant that spans a changed line and an unchanged one, such as the body of a function around an
+edited statement or a two-line expression with one line edited, is not mutated in a changed run,
+so the ratchet does not judge it on the pull request; the run prints how many there are for each
+file. The full run still mutates every mutant, so those are tested on its schedule. Lines only
+deleted add no mutant. `changed` writes `reports/mutation/changed.json` beside the full report, so
+a run over a few files is never read as the whole package's score. A change with no changed source file starts no run: it writes an
 empty report, so the ratchet can tell "ran, nothing to mutate" from "never ran", and exits 0. So
 does a change with no mutant wholly on its changed lines (types, comments or deleted lines only):
 before Stryker starts, `changed` finds the files' mutants with Stryker's own instrumenter, and with
