@@ -2428,10 +2428,9 @@ const PATH_SEPARATORS = sep === "/" ? "/" : /[\\/]/;
  * @returns {string | null}
  */
 function linkOnPath(repoRoot, spelling) {
-  let prefix = "";
-  for (const [i, part] of spelling.split(PATH_SEPARATORS).entries()) {
-    prefix = i === 0 ? part : `${prefix}/${part}`;
-    const abs = resolve(repoRoot, prefix);
+  const parts = spelling.split(PATH_SEPARATORS);
+  for (let end = 1; end <= parts.length; end += 1) {
+    const abs = resolve(repoRoot, parts.slice(0, end).join("/"));
     const rel = relative(repoRoot, abs);
     if (rel.split(sep).every((s) => s === ".." || s === "")) continue;
     if (lstatOrNull(abs)?.isSymbolicLink()) return rel.split(sep).join("/");
