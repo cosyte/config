@@ -243,6 +243,9 @@ describe("self-sizing keeps the ceiling, the floor and the fail-safe", () => {
     const emitted = lines.join("\n");
     expect(emitted).toContain("A skip is NOT a pass");
     expect(emitted).toContain(`even at ${String(MAX_PHASE_PASSES)} passes per rep`);
+    // Asked for, so the line names the caller's target, not the fallback.
+    expect(emitted).toContain("passes per rep (target 20 ms on the base phase;");
+    expect(emitted).not.toContain("one pass was under");
   });
 });
 

@@ -230,8 +230,9 @@ export function batchesAreStable(batches: readonly number[]): boolean {
  * @internal
  */
 export function confirmsSteady(firstMin: number, againMin: number): boolean {
-  if (!(firstMin > 0) || !(againMin > 0)) return false;
-  return Math.abs(firstMin - againMin) / againMin <= PERF_CONTRACT.WARMUP_STABLE_TOL;
+  return (
+    againMin > 0 && Math.abs(firstMin - againMin) <= PERF_CONTRACT.WARMUP_STABLE_TOL * againMin
+  );
 }
 
 /**

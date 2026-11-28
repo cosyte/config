@@ -232,8 +232,8 @@ export function assertScalingGateFires<TInput, TResult>(
   const report = options.report ?? toStderr;
   const { regressedParse } = injection;
   const targetMs = selfSizeTarget(options.selfSize);
-  const atPasses = (passes: number): string =>
-    passes === 1 ? "" : ` even at ${String(passes)} passes per rep`;
+  // A phase under the floor at one pass is always sized before it fails, so a failure names a count.
+  const atPasses = (passes: number): string => ` even at ${String(passes)} passes per rep`;
 
   const { base, scaled, baseSize, scaledSize } = buildAxisCorpora(axis, options);
   const label = `[@cosyte/test-utils/perf] ${options.name}: self-check on the ${axis} axis`;
@@ -287,7 +287,7 @@ export function assertScalingGateFires<TInput, TResult>(
 
     const cleanWarmup = warmUp(corpus.base, options.parse, weigh);
     // Sized the way the real gate will size it, so the precondition answers for the gate as run.
-    const cleanTimed = timeAxis(corpus.base, null, options.parse, weigh, targetMs);
+    const cleanTimed = timeAxis(corpus.base, [], options.parse, weigh, targetMs);
     const prePasses = cleanTimed.passes;
     const min = minOf(cleanTimed.base);
     if (!cleanWarmup.stable) {
@@ -332,7 +332,7 @@ export function assertScalingGateFires<TInput, TResult>(
   const timed = timeAxis(base, scaled, regressedParse, weigh, targetMs);
   const { passes } = timed;
   const baseSamples = timed.base;
-  const scaledSamples = timed.scaled ?? [];
+  const scaledSamples = timed.scaled;
   const confirmation = warmup.stable
     ? null
     : confirmationReport(timePhase(base, regressedParse, weigh, passes));

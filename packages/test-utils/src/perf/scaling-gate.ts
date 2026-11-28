@@ -330,13 +330,13 @@ export interface TimedAxis {
   /** Whether the target is the default, chosen because one pass was under the floor. */
   readonly fallback: boolean;
   readonly base: readonly number[];
-  /** `null` when the caller timed only the base phase. */
-  readonly scaled: readonly number[] | null;
+  /** Empty-corpus reps when the caller passed no scaled inputs. */
+  readonly scaled: readonly number[];
 }
 
 /**
- * Time one axis's base phase and, given a scaled corpus, its scaled phase, at the same passes per
- * rep. With no target (the gate did not ask to size itself) it runs one pass a rep, and when that
+ * Time one axis's base phase and its scaled phase, at the same passes per rep (an empty scaled
+ * corpus times nothing, for a caller that needs the base phase only). With no target (the gate did not ask to size itself) it runs one pass a rep, and when that
  * base phase's `min` is under `MIN_PHASE_MS`, where the gate would skip `phase-too-short`, it chooses
  * a count for {@link SELF_SIZE_TARGET_MS} and times both phases again at that count. A base phase
  * that already clears the floor at one pass is timed once, exactly as before. Shared with the
@@ -346,14 +346,14 @@ export interface TimedAxis {
  */
 export function timeAxis<TInput, TResult>(
   base: readonly TInput[],
-  scaled: readonly TInput[] | null,
+  scaled: readonly TInput[],
   parse: (input: TInput) => TResult,
   weigh: (result: TResult) => number,
   targetMs: number | null,
 ): TimedAxis {
   const run = (passes: number) => ({
     base: timePhase(base, parse, weigh, passes),
-    scaled: scaled === null ? null : timePhase(scaled, parse, weigh, passes),
+    scaled: timePhase(scaled, parse, weigh, passes),
   });
   const passes = choosePasses(base, parse, weigh, targetMs);
   const first = run(passes);
@@ -460,7 +460,7 @@ function runAxis<TInput, TResult, A extends PerfAxis>(
 
   const { passes } = timed;
   const base = phaseReport("base", baseCorpus.length, passes, baseSize, timed.base);
-  const scaled = phaseReport("scaled", scaledCorpus.length, passes, scaledSize, timed.scaled ?? []);
+  const scaled = phaseReport("scaled", scaledCorpus.length, passes, scaledSize, timed.scaled);
   const sizing =
     timed.targetMs === null
       ? null

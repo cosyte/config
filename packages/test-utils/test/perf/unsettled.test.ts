@@ -29,6 +29,7 @@ import {
   scalingGate,
   type ScalingGateOptions,
 } from "../../src/perf/index.js";
+import { confirmsSteady } from "../../src/perf/measure.js";
 import { costingParse, installFakeClock, type FakeClock } from "./_clock.js";
 
 /** An input whose cost is `units` times the parse's cost per unit. */
@@ -325,5 +326,217 @@ describe("the self-check, through the same two shapes", () => {
     expect(report.cleanPasses).toEqual({ count: 6, size: 6 });
     expect(report.cleanBaseMinMs.count).toBeGreaterThanOrEqual(SELF_SIZE_TARGET_MS);
     expect(report.signal).toBe(16);
+  });
+});
+
+describe("confirmsSteady", () => {
+  it("holds within WARMUP_STABLE_TOL of the repeat, on either side, and fails just outside", () => {
+    expect(confirmsSteady(100, 100)).toBe(true);
+    expect(confirmsSteady(105, 100)).toBe(true);
+    expect(confirmsSteady(95, 100)).toBe(true);
+    expect(confirmsSteady(105.01, 100)).toBe(false);
+    expect(confirmsSteady(94.99, 100)).toBe(false);
+  });
+
+  it("measures the gap against the repeat, the later and warmer reading", () => {
+    // 4.9 off: 4.9% of the first, but 5.15% of the repeat.
+    expect(confirmsSteady(100, 95.1)).toBe(false);
+  });
+
+  it("refuses a repeat that is not a positive time", () => {
+    expect(confirmsSteady(0, 0)).toBe(false);
+    expect(confirmsSteady(-1, -1)).toBe(false);
+    expect(confirmsSteady(Number.NaN, 100)).toBe(false);
+  });
+});
+
+describe("what an unsettled warmup writes", () => {
+  it("names the repeat and both minimums in a skip", () => {
+    const clock = installFakeClock();
+    let calls = 0;
+    const parse = costingParse(
+      clock,
+      (input: Units) => input.units * Math.max(100, SLOW_PASS_MS - 100 * calls++),
+    );
+    const report = scalingGate(single(parse, 4, []));
+    expect(report.count.diagnostic.split("\n")[0]).toBe(
+      "[@cosyte/test-utils/perf] unsettled fixture: count axis: SKIPPED (warmup-unstable): 5000 ms " +
+        "elapsed without 3 consecutive batches within +/-5% of their median, and the base phase " +
+        "timed again (min 100 ms) is not within +/-5% of the first (2400 ms): the runtime moved " +
+        "while it measured. A skip is NOT a pass.",
+    );
+    expect(report.count.diagnostic).toContain(
+      "\n  confirm: base phase timed again after the scaled phase: min 100 ms | " +
+        "samples [300, 200, 100, 100, 100]\n",
+    );
+  });
+
+  it("names the note in a measured headline", () => {
+    const clock = installFakeClock();
+    const parse = costingParse(clock, (input: Units) => input.units * SLOW_PASS_MS);
+    const report = scalingGate(single(parse, 4, []));
+    expect(report.count.diagnostic.split("\n")[0]).toBe(
+      "[@cosyte/test-utils/perf] unsettled fixture: count axis: measured (warmup did not settle " +
+        "by WARMUP_MAX_MS 5000 ms, and the base phase timed again agrees with the first within " +
+        "+/-5%, so the runtime was steady while it measured)",
+    );
+  });
+
+  it("names the sink in full when nothing reached it", () => {
+    const clock = installFakeClock();
+    expect(() =>
+      scalingGate<Units, number>({
+        ...single(
+          costingParse(clock, (input: Units) => input.units * 8),
+          4,
+          [],
+        ),
+        weigh: () => 0,
+      }),
+    ).toThrow(
+      "[@cosyte/test-utils/perf] unsettled fixture: count axis: the sink never moved, so the " +
+        "measured loop may have been eliminated and any ratio from it would be meaningless. Supply " +
+        "`weigh` if `parse` returns nothing (the default counts one per non-nullish result).",
+    );
+  });
+
+  it("names both minimums when the self-check's clean parse moved", () => {
+    const clock = installFakeClock();
+    let calls = 0;
+    const opts = single(
+      costingParse(
+        clock,
+        (input: Units) => input.units * Math.max(100, SLOW_PASS_MS - 100 * calls++),
+      ),
+      4,
+      [],
+    );
+    expect(() =>
+      assertScalingGateFires(opts, {
+        regressedParse: costingParse(clock, (input: Units) => input.units ** 2 * 20),
+        equals: () => true,
+      }),
+    ).toThrow(
+      "[@cosyte/test-utils/perf] unsettled fixture: self-check precondition on the count axis: " +
+        "FAILED, the CLEAN parse's warmup never settled (5500 ms, 2 batches, ms/pass 2800, 2700), " +
+        "and its base phase timed again (min 1700 ms) is not within +/-5% of the first (2200 ms). " +
+        "The real gate warms on `parse` on this axis too, so it would skip `warmup-unstable`, and " +
+        "a permanently-skipping gate reads green while blind. This is a build failure on purpose.",
+    );
+  });
+
+  it("names both minimums when the self-check's regressed parse moved", () => {
+    const clock = installFakeClock();
+    let calls = 0;
+    const opts = single(
+      costingParse(clock, (input: Units) => input.units * 8),
+      4,
+      [],
+    );
+    expect(() =>
+      assertScalingGateFires(opts, {
+        regressedParse: costingParse(
+          clock,
+          (input: Units) => input.units * Math.max(100, SLOW_PASS_MS - 100 * calls++),
+        ),
+        equals: () => true,
+      }),
+    ).toThrow(
+      "[@cosyte/test-utils/perf] unsettled fixture: self-check on the size axis: FAILED, warmup " +
+        "never settled (5500 ms, 2 batches, ms/pass 2800, 2700), and the base phase timed again " +
+        "(min 1200 ms) is not within +/-5% of the first (2200 ms). The real gate would skip here, " +
+        "and a permanently-skipping gate reads green while blind. This is a build failure on purpose.",
+    );
+  });
+
+  it("writes the self-check's warmup line both ways", () => {
+    const clock = installFakeClock();
+    const steady = assertScalingGateFires(
+      single(
+        costingParse(clock, (input: Units) => input.units * 8),
+        4,
+        [],
+      ),
+      {
+        regressedParse: costingParse(clock, (input: Units) => input.units ** 2 * 20),
+        equals: () => true,
+      },
+    );
+    expect(steady.diagnostic).toMatch(/\n {2}warmup: {2}stable after 5\d\d ms, \d+ passes\n/);
+    expect(steady.diagnostic).not.toContain("confirm:");
+
+    const slow = assertScalingGateFires(
+      single(
+        costingParse(clock, (input: Units) => input.units * 8),
+        4,
+        [],
+      ),
+      {
+        regressedParse: costingParse(clock, (input: Units) => input.units ** 2 * SLOW_PASS_MS),
+        equals: () => true,
+      },
+    );
+    expect(slow.diagnostic).toContain("\n  warmup:  UNSTABLE after 6000 ms, 2 passes\n");
+  });
+});
+
+describe("the self-check's clean self-sized line", () => {
+  /** A count axis of one input and a size axis of one, each at its own cost. */
+  function axes(clock: FakeClock, countMs: number, sizeMs: number) {
+    return {
+      ...single(
+        costingParse(clock, (input: Units) => (input.units === 0 ? countMs : sizeMs * input.units)),
+        4,
+        [],
+      ),
+      count: { n: 1, generate: (i: number) => ({ i, units: 0 }) },
+    };
+  }
+  const regressed = (clock: FakeClock) =>
+    costingParse(clock, (input: Units) => input.units ** 2 * 20);
+
+  it("is written when only the count axis was sized", () => {
+    const clock = installFakeClock();
+    const report = assertScalingGateFires(axes(clock, 2, 8), {
+      regressedParse: regressed(clock),
+      equals: () => true,
+    });
+    expect(report.cleanPasses).toEqual({ count: 10, size: 1 });
+    expect(report.diagnostic).toContain(
+      "\n  clean self-sized: 10 (count) / 1 (size) passes per rep",
+    );
+  });
+
+  it("is written when only the size axis was sized", () => {
+    const clock = installFakeClock();
+    const report = assertScalingGateFires(axes(clock, 8, 2), {
+      regressedParse: regressed(clock),
+      equals: () => true,
+    });
+    expect(report.cleanPasses).toEqual({ count: 1, size: 10 });
+    expect(report.diagnostic).toContain(
+      "\n  clean self-sized: 1 (count) / 10 (size) passes per rep",
+    );
+  });
+
+  it("is written whenever the gate was asked to size itself, even at one pass", () => {
+    const clock = installFakeClock();
+    const report = assertScalingGateFires(
+      { ...axes(clock, 25, 25), selfSize: true },
+      { regressedParse: regressed(clock), equals: () => true },
+    );
+    expect(report.cleanPasses).toEqual({ count: 1, size: 1 });
+    expect(report.diagnostic).toContain(
+      "\n  clean self-sized: 1 (count) / 1 (size) passes per rep",
+    );
+  });
+
+  it("is not written when neither was", () => {
+    const clock = installFakeClock();
+    const report = assertScalingGateFires(axes(clock, 8, 8), {
+      regressedParse: regressed(clock),
+      equals: () => true,
+    });
+    expect(report.diagnostic).not.toContain("self-sized");
   });
 });
