@@ -64,7 +64,7 @@
     {
       "name": "@cosyte/x12",
       "slug": "x12",
-      "description": "Developer-focused ASC X12 healthcare EDI parser, serializer, and builder for Node.js and TypeScript: lenient on parse, spec-clean on emit.",
+      "description": "Developer-focused ASC X12 healthcare EDI parser, serializer, and builder for Node.js and TypeScript: lenient on parse, the segments it read verbatim on emit, and builders that refuse what they cannot write exactly.",
       "line": "0.1",
       "engines": {
         "node": ">=22.0.0"
