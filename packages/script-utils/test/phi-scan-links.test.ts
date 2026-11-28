@@ -191,6 +191,24 @@ describe("a named path that is, or passes through, a symbolic link", () => {
     expect(r.out).not.toContain("symbolic link");
   });
 
+  it("says why in a fixed sentence, naming the path as given and the link", () => {
+    symlinkSync(join(outside, "record.txt"), abs("src/out.txt"));
+    const r = run({ argv: ["nope/../src/out.txt"] });
+    expect(r.out).toBe(
+      "[phi-scan] refusing the scan: nope/../src/out.txt is or passes through a symbolic link " +
+        "(src/out.txt). The scan never reads through a link: what is on the other side is not " +
+        "this path's content, and it may be outside the repository. Name a regular file, or " +
+        "replace the link with one.\n",
+    );
+  });
+
+  it("does not refuse a repository root that is itself a link", () => {
+    const root = join(base, "repo-via");
+    symlinkSync(repo, root);
+    const r = run({ repoRoot: root, argv: ["./src/clean.ts"] });
+    expect(r.code, r.out).toBe(0);
+  });
+
   it("does not refuse the repository root, or an ancestor of it, reached through a link", () => {
     // Where the caller keeps the repository is not part of the corpus: a temp directory is often
     // reached through a link, and an absolute spelling of a file inside passes through all of it.

@@ -2403,6 +2403,7 @@ function lstatOrNull(path) {
 }
 
 /** What a path spelling is split on to list its prefixes. Windows takes either slash. */
+// Stryker disable next-line ConditionalExpression,Regex: the backslash branch runs only where the platform separator is one, and this suite runs on Linux, where a backslash is part of a file name.
 const PATH_SEPARATORS = sep === "/" ? "/" : /[\\/]/;
 
 /**
