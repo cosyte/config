@@ -11,6 +11,13 @@
 // that uses only the Vitest config installs nothing for it. A changed run with no changed source file starts no mutation run: it writes an empty
 // report, so the ratchet can tell "ran, nothing to mutate" from "never ran", and exits 0.
 //
+// A changed run also starts nothing when its changed files hold no mutant at all, for example when
+// a change touched only types or comments. Stryker refuses such a run (with no mutant, no test is
+// related to the files, so its initial test run finds none), and that refusal is not an unreadable
+// input. So before Stryker starts, the run reads each changed file and finds its mutants with
+// Stryker's own instrumenter, the copy beside the installed @stryker-mutator/core; with none, it
+// writes the same empty report and exits 0. A file it cannot read or parse still exits 2.
+//
 // A SHARDED FULL RUN. A full run of a large library takes hours on one machine, so a CI workflow can
 // split it across parallel jobs. Each job sets COSYTE_MUTATE_SHARD=<k>/<n>: the run lists the files
 // the config names, keeps those whose FNV-1a hash of the path mod n is k - 1, mutates just those,
@@ -23,7 +30,8 @@
 // Exit codes: 0 the run finished (the score is judged by cosyte-ratchet, not here); 2 it could not
 // run (bad arguments, no config, git could not answer, Stryker failed).
 
-import { mkdirSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { createRequire } from "node:module";
 import { dirname, join, matchesGlob, relative, resolve, sep } from "node:path";
 import { pathToFileURL } from "node:url";
 
@@ -58,7 +66,8 @@ full     mutates every file the config names and writes its JSON report where th
          (reports/mutation/mutation.json with @cosyte/vitest-config/stryker).
 changed  mutates only the source files changed against the merge base of <ref> and HEAD (with
          edits not yet committed and untracked files), and writes changed.json beside the full
-         report. With no changed source file it writes an empty report and exits 0.
+         report. With no changed source file, or none that holds a mutant (a change to types
+         or comments only), it writes an empty report and exits 0.
 --config the Stryker config file, default ${DEFAULT_CONFIG}, relative to the working directory.
 
 A full run reads two variables; with neither set it runs as above:
@@ -301,6 +310,80 @@ export async function loadChangeReader(load = (specifier) => import(specifier)) 
 }
 
 /**
+ * A logger that drops everything, for the instrumenter, whose own lines would only repeat ours.
+ * `isDebugEnabled` returns undefined, which the instrumenter reads as false.
+ */
+const SILENT = Object.freeze({
+  debug() {},
+  info() {},
+  warn() {},
+  isDebugEnabled() {},
+});
+
+/**
+ * Load Stryker's instrumenter, the module Stryker itself finds mutants with, from beside the
+ * installed @stryker-mutator/core, so the two are always the same version. It is a dependency of
+ * that package, not of this one, so it is resolved from there.
+ *
+ * @param {(specifier: string) => string} [resolveCore] Resolves @stryker-mutator/core to a module
+ *   URL; replaced in tests.
+ * @returns {Promise<(files: { name: string, content: string }[], mutator?: Record<string, unknown>) => Promise<{ fileName: string }[]>>}
+ *   Finds the mutants in the files, each named by its absolute path, under the config's `mutator`
+ *   options. An excluded mutator's mutants are still found, as Stryker finds them: ignored.
+ */
+export async function loadMutantFinder(
+  resolveCore = (specifier) => import.meta.resolve(specifier),
+) {
+  let Instrumenter;
+  try {
+    const path = createRequire(resolveCore("@stryker-mutator/core")).resolve(
+      "@stryker-mutator/instrumenter",
+    );
+    ({ Instrumenter } = await import(pathToFileURL(path).href));
+  } catch (cause) {
+    throw new MutateUnreadable(
+      "a changed run finds mutants with the instrumenter of @stryker-mutator/core, which could " +
+        `not be loaded (${cause.message})`,
+    );
+  }
+  return async (files, mutator) => {
+    // Stryker's own defaults, under the config's `mutator` options, as Stryker passes them.
+    const options = {
+      ignorers: [],
+      plugins: null,
+      // Stryker disable next-line ArrayDeclaration: no mutator is named "Stryker was here", so excluding it changes nothing
+      excludedMutations: [],
+      ...mutator,
+    };
+    const input = files.map(({ name, content }) => ({ name, content, mutate: true }));
+    const { mutants } = await new Instrumenter(SILENT).instrument(input, options);
+    return mutants;
+  };
+}
+
+/**
+ * Read the changed files a run would mutate and find their mutants.
+ *
+ * @param {object} input The inputs.
+ * @param {string} input.cwd The directory Stryker runs in.
+ * @param {readonly string[]} input.files The files, relative to `cwd`.
+ * @param {Record<string, unknown>} [input.mutator] The config's `mutator` options.
+ * @param {Awaited<ReturnType<typeof loadMutantFinder>>} input.find Finds the mutants.
+ * @returns {Promise<{ fileName: string }[]>} The mutants.
+ */
+async function findChangedMutants({ cwd, files, mutator, find }) {
+  const read = files.map((file) => {
+    const name = resolve(cwd, file);
+    try {
+      return { name, content: readFileSync(name, "utf8") };
+    } catch (cause) {
+      throw new MutateUnreadable(`the changed file ${file} could not be read: ${cause.message}`);
+    }
+  });
+  return await find(read, mutator);
+}
+
+/**
  * Start StrykerJS with these options and wait for it to finish.
  *
  * @param {Record<string, unknown>} options Stryker options; `configFile` names the config, and
@@ -385,6 +468,8 @@ async function runFull({ cwd, env, out, stryker, configFile, config, name }) {
  * @param {(opts: { base: string, cwd: string }) => { root: string, files: Map<string, Set<number>> }} [opts.changes]
  *   Reads what a change touched; replaced in tests. Left out, a changed run loads it from
  *   @cosyte/script-utils.
+ * @param {Awaited<ReturnType<typeof loadMutantFinder>>} [opts.findMutants] Finds the mutants in
+ *   the changed files; replaced in tests. Left out, a changed run loads Stryker's instrumenter.
  * @param {typeof runStryker} [opts.stryker] Starts Stryker; replaced in tests.
  * @returns {Promise<number>} The exit code.
  */
@@ -395,6 +480,7 @@ export async function runMutate({
   out,
   err,
   changes,
+  findMutants,
   stryker = runStryker,
 }) {
   if (argv.includes("--help") || argv.includes("-h")) {
@@ -424,6 +510,22 @@ export async function runMutate({
       out(
         `cosyte-mutate: no changed source file against ${options.base}; nothing to mutate. Wrote an empty ${report}.\n`,
       );
+      return 0;
+    }
+    const mutants = await findChangedMutants({
+      cwd,
+      files,
+      mutator: config.mutator,
+      find: findMutants ?? (await loadMutantFinder()),
+    });
+    if (mutants.length === 0) {
+      mkdirSync(dirname(resolve(cwd, report)), { recursive: true });
+      writeFileSync(resolve(cwd, report), emptyReport(cwd));
+      out(
+        `cosyte-mutate: no mutants were generated: the ${files.length} changed source file(s) against ${options.base} hold no code Stryker mutates (a change to types or comments only, for example):\n`,
+      );
+      for (const file of files) out(`  ${file}\n`);
+      out(`cosyte-mutate: nothing to mutate. Wrote an empty ${report}.\n`);
       return 0;
     }
     out(`cosyte-mutate: mutating ${files.length} changed file(s) against ${options.base}:\n`);

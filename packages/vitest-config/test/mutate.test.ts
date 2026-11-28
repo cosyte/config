@@ -37,6 +37,7 @@ import {
   fullReportPath,
   loadChangeReader,
   loadConfig,
+  loadMutantFinder,
   parseMutateArgs,
   parseShard,
   runMutate,
@@ -72,6 +73,13 @@ function dir(files: Record<string, string> = {}): string {
 }
 
 const CONFIG = 'export default { mutate: ["src/**/*.ts", "!src/**/*.test.ts"] };\n';
+
+/** A source file Stryker finds mutants in. */
+const CODE = "export function sum(a: number, b: number): number {\n  return a + b;\n}\n";
+
+/** A source file of types and comments only, where Stryker finds no mutant. */
+const TYPES_ONLY =
+  "/** A pair. */\nexport interface Pair {\n  a: number;\n}\nexport type Name = string;\n";
 
 async function run(
   cwd: string,
@@ -276,7 +284,12 @@ describe("runMutate", () => {
   });
 
   it("changed: starts Stryker over the changed source files, writing changed.json", async () => {
-    const d = dir({ "s.mjs": CONFIG, "reports/mutation/changed.json": "{}" });
+    const d = dir({
+      "s.mjs": CONFIG,
+      "reports/mutation/changed.json": "{}",
+      "src/a.ts": CODE,
+      "src/b.ts": TYPES_ONLY,
+    });
     const calls: unknown[] = [];
     const r = await run(d, ["changed", "--base", "main", "--config", "s.mjs"], {
       changes: changesOf(["src/b.ts", "src/a.ts", "src/a.test.ts", "docs/x.md"], d),
@@ -317,6 +330,83 @@ describe("runMutate", () => {
       err: "",
     });
     expect(readFileSync(join(d, "out/deep/changed.json"), "utf8")).toBe(emptyReport(d));
+  });
+
+  it("changed: with changed source files that hold no mutant, starts nothing, writes an empty report, and exits 0", async () => {
+    const d = dir({
+      [DEFAULT_CONFIG]: CONFIG,
+      "reports/mutation/changed.json": "{}",
+      "src/types.ts": TYPES_ONLY,
+      "src/notes.ts": "// A comment, and nothing else.\n",
+    });
+    const r = await run(d, ["changed", "--base", "origin/main"], {
+      changes: changesOf(["src/types.ts", "src/notes.ts", "README.md"], d),
+      stryker: async () => {
+        throw new Error("must not start");
+      },
+    });
+    expect(r).toEqual({
+      code: 0,
+      out:
+        "cosyte-mutate: no mutants were generated: the 2 changed source file(s) against origin/main hold no code Stryker mutates (a change to types or comments only, for example):\n" +
+        "  src/notes.ts\n  src/types.ts\n" +
+        `cosyte-mutate: nothing to mutate. Wrote an empty ${join("reports", "mutation", "changed.json")}.\n`,
+      err: "",
+    });
+    expect(readFileSync(join(d, "reports/mutation/changed.json"), "utf8")).toBe(emptyReport(d));
+  });
+
+  it("changed: finds the mutants with the config's mutator options, and starts Stryker when one is left", async () => {
+    const d = dir({
+      [DEFAULT_CONFIG]: CONFIG.replace(
+        "] }",
+        '], mutator: { excludedMutations: ["BlockStatement"] } }',
+      ),
+      "src/a.ts": CODE,
+    });
+    const seen: unknown[] = [];
+    const calls: unknown[] = [];
+    const r = await run(d, ["changed", "--base", "main"], {
+      changes: changesOf(["src/a.ts"], d),
+      findMutants: async (files, mutator) => {
+        seen.push(files, mutator);
+        return [{ fileName: files[0]!.name }];
+      },
+      stryker: async (options) => {
+        calls.push(options);
+      },
+    });
+    expect(r.code, r.err).toBe(0);
+    expect(seen).toEqual([
+      [{ name: join(d, "src/a.ts"), content: CODE }],
+      { excludedMutations: ["BlockStatement"] },
+    ]);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("changed: exits 2 when a changed source file cannot be read or parsed", async () => {
+    const d = dir({ [DEFAULT_CONFIG]: CONFIG, "src/bad.ts": "export function (\n" });
+    const stryker = async () => {
+      throw new Error("must not start");
+    };
+    const gone = await run(d, ["changed", "--base", "main"], {
+      changes: changesOf(["src/gone.ts"], d),
+      stryker,
+    });
+    expect(gone.code).toBe(2);
+    expect(gone.out).toBe("");
+    expect(gone.err).toMatch(
+      /^cosyte-mutate: could not run: the changed file src\/gone\.ts could not be read: ENOENT/,
+    );
+    expect(existsSync(join(d, "reports/mutation/changed.json"))).toBe(false);
+    const bad = await run(d, ["changed", "--base", "main"], {
+      changes: changesOf(["src/bad.ts"], d),
+      stryker,
+    });
+    expect(bad.code).toBe(2);
+    expect(bad.out).toBe("");
+    expect(bad.err).toMatch(/^cosyte-mutate: could not run: .*bad\.ts/);
+    expect(existsSync(join(d, "reports/mutation/changed.json"))).toBe(false);
   });
 
   it("passes the base and the working directory to the change reader", async () => {
@@ -460,6 +550,51 @@ describe("@cosyte/script-utils is an optional peer, loaded only by a changed run
     } finally {
       rmSync(d, { recursive: true, force: true });
     }
+  });
+});
+
+describe("loadMutantFinder", () => {
+  it("finds mutants with Stryker's instrumenter, under the config's mutator options", async () => {
+    const find = await loadMutantFinder();
+    const name = join(root, "a.ts");
+    const all = await find([{ name, content: CODE }]);
+    expect(all.length).toBeGreaterThan(1);
+    expect(all.every((m) => m.fileName === name)).toBe(true);
+    // An excluded mutator's mutants are still found, as Stryker reports them: ignored, with a reason.
+    const some = await find([{ name, content: CODE }], { excludedMutations: ["BlockStatement"] });
+    const ignored = (list: { mutatorName?: string; status?: string }[]) =>
+      list.filter((m) => m.status === "Ignored").map((m) => m.mutatorName);
+    expect(some).toHaveLength(all.length);
+    expect(ignored(all)).toEqual([]);
+    expect(ignored(some)).toEqual(["BlockStatement"]);
+    expect(await find([{ name, content: TYPES_ONLY }])).toEqual([]);
+    // A directive naming no mutator makes the instrumenter warn, which the finder keeps quiet.
+    const odd =
+      "// Stryker disable next-line NoSuchMutator: an invented name\nexport const a = 1 + 2;\n";
+    expect((await find([{ name, content: odd }])).length).toBeGreaterThan(0);
+    // The config's parser plugins replace Stryker's: with none, JSX in a .js file does not parse.
+    const jsx = { name: join(root, "a.js"), content: "export const a = () => <b>{1 + 2}</b>;\n" };
+    expect((await find([jsx])).length).toBeGreaterThan(0);
+    await expect(find([jsx], { plugins: [] })).rejects.toThrow();
+  });
+
+  it("resolves the instrumenter from beside @stryker-mutator/core, and says so when it cannot", async () => {
+    const asked: string[] = [];
+    const find = await loadMutantFinder((specifier) => {
+      asked.push(specifier);
+      return import.meta.resolve(specifier);
+    });
+    expect(asked).toEqual(["@stryker-mutator/core"]);
+    expect(await find([{ name: join(root, "t.ts"), content: TYPES_ONLY }])).toEqual([]);
+    await expect(
+      loadMutantFinder(() => {
+        throw new Error("Cannot find package");
+      }),
+    ).rejects.toThrow(
+      new MutateUnreadable(
+        "a changed run finds mutants with the instrumenter of @stryker-mutator/core, which could not be loaded (Cannot find package)",
+      ),
+    );
   });
 });
 
@@ -851,7 +986,7 @@ describe("runMutate, a sharded or incremental full run", () => {
   });
 
   it("a changed run reads neither variable", async () => {
-    const d = dir({ [DEFAULT_CONFIG]: CONFIG });
+    const d = dir({ [DEFAULT_CONFIG]: CONFIG, "src/a.ts": CODE });
     const calls: unknown[] = [];
     const r = await run(d, ["changed", "--base", "main"], {
       env: { [SHARD_VARIABLE]: "nonsense", [INCREMENTAL_VARIABLE]: "i.json" },
@@ -1026,4 +1161,59 @@ describe("the bin", () => {
     );
     expect(JSON.parse(readFileSync(join(out, "changed.json"), "utf8")).files).toEqual({});
   });
+
+  it("exits 0 with the reason, starting no Stryker run, on a change whose files hold no mutant", () => {
+    // A package Stryker could run in, inside this one so Vitest and the runner resolve, in a git
+    // repository of its own. The change touches a file of types and comments only.
+    const d = mkdtempSync(join(PACKAGE_DIR, ".e2e-"));
+    try {
+      write(d, {
+        "package.json": '{ "type": "module" }\n',
+        "stryker-copy.js": readFileSync(join(PACKAGE_DIR, "stryker.js"), "utf8"),
+        "src/sum.ts": CODE,
+        "src/types.ts": TYPES_ONLY,
+        "test/sum.test.ts":
+          'import { expect, it } from "vitest";\nimport { sum } from "../src/sum.js";\nit("adds", () => expect(sum(2, 3)).toBe(5));\n',
+        "vitest.config.ts":
+          'import { defineConfig } from "vitest/config";\nexport default defineConfig({ test: { include: ["test/**/*.test.ts"] } });\n',
+        "stryker.config.mjs":
+          'import { cosyteStryker } from "./stryker-copy.js";\nexport default cosyteStryker({ stryker: { concurrency: 1, reporters: ["json"] } });\n',
+      });
+      const git = (...args: string[]) => {
+        const r = spawnSync("git", args, { cwd: d, encoding: "utf8" });
+        expect(r.status, r.stderr).toBe(0);
+      };
+      git("init", "-q");
+      git(
+        "add",
+        "package.json",
+        "stryker-copy.js",
+        "src",
+        "test",
+        "vitest.config.ts",
+        "stryker.config.mjs",
+      );
+      git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "a");
+      writeFileSync(
+        join(d, "src/types.ts"),
+        `${TYPES_ONLY}/** Another. */\nexport type Id = number;\n`,
+      );
+      const r = bin(["changed", "--base", "HEAD"], noCi(), d);
+      expect(r.status, r.stderr).toBe(0);
+      expect(r.stdout).toBe(
+        "cosyte-mutate: no mutants were generated: the 1 changed source file(s) against HEAD hold no code Stryker mutates (a change to types or comments only, for example):\n" +
+          "  src/types.ts\n" +
+          `cosyte-mutate: nothing to mutate. Wrote an empty ${join("reports", "mutation", "changed.json")}.\n`,
+      );
+      expect(r.stderr).toBe("");
+      const report = JSON.parse(readFileSync(join(d, "reports/mutation/changed.json"), "utf8"));
+      expect(report.files).toEqual({});
+      writeFileSync(join(d, "src/types.ts"), "export type (\n");
+      const unreadable = bin(["changed", "--base", "HEAD"], noCi(), d);
+      expect(unreadable.status).toBe(2);
+      expect(unreadable.stderr).toMatch(/^cosyte-mutate: could not run: /);
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  }, 120_000);
 });
