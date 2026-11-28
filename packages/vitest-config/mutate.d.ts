@@ -89,6 +89,27 @@ export declare function loadChangeReader(
   load?: (specifier: string) => Promise<unknown>,
 ): Promise<ChangeReader>;
 
+/** A mutant as Stryker's instrumenter finds it; only the fields a run reads are declared. */
+export interface FoundMutant {
+  fileName: string;
+  mutatorName?: string;
+  status?: string;
+}
+
+/** Finds the mutants in files, each named by its absolute path, under a config's `mutator` options. */
+export type MutantFinder = (
+  files: { name: string; content: string }[],
+  mutator?: Record<string, unknown>,
+) => Promise<FoundMutant[]>;
+
+/**
+ * Load Stryker's instrumenter from beside the installed `@stryker-mutator/core`; rejects with
+ * `MutateUnreadable` when it cannot be loaded.
+ */
+export declare function loadMutantFinder(
+  resolveCore?: (specifier: string) => string,
+): Promise<MutantFinder>;
+
 /** Start StrykerJS with these options and wait for it to finish. */
 export declare function runStryker(options: Record<string, unknown>): Promise<void>;
 
@@ -114,5 +135,7 @@ export declare function runMutate(opts: {
   out: (text: string) => void;
   err: (text: string) => void;
   changes?: ChangeReader;
+  /** Finds the mutants in the changed files; a changed run with none starts no Stryker run. */
+  findMutants?: MutantFinder;
   stryker?: (options: Record<string, unknown>) => Promise<void>;
 }): Promise<number>;
