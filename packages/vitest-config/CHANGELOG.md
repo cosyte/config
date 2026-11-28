@@ -1,25 +1,5 @@
 # Changelog
 
-## 0.1.8
-
-### Patch Changes
-
-- 275abf4: `cosyte-mutate changed` mutates only the changed lines of each changed file, not the whole file. It
-  hands Stryker one mutation range per run of lines the change added or edited (`src/a.ts:3-5`), read
-  from the same zero-context diff `cosyte-ratchet` reads, so Stryker mutates only what lies wholly on
-  those lines. A mutant that reaches past them, such as the body of a function around an edited
-  statement, is not mutated, and the run counts those for each file. Lines only deleted add no
-  mutant. On a wide change to a large library, a run over whole files tested thousands of mutants on
-  lines the change never touched.
-- 4b502fb: `cosyte-mutate changed` exits 0 when the changed source files hold no mutant, for example a change to
-  types or comments only. It finds the files' mutants with Stryker's own instrumenter before Stryker
-  starts, and with none it says so, names the files, and writes the empty `changed.json` the ratchet
-  reads. It used to start Stryker, which refused the run because no test was related to the files,
-  and exited 2 as though its input could not be read. A changed file it cannot read or parse still
-  exits 2.
-- Updated dependencies [15202bb]
-  - @cosyte/script-utils@0.1.16
-
 ## 0.1.7
 
 ### Patch Changes
