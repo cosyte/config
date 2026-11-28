@@ -116,7 +116,7 @@ describe("assertScalingGateFires: the signal side", () => {
 });
 
 describe("assertScalingGateFires: the precondition side", () => {
-  it("FAILS when the CLEAN parse is too fast to measure, even though the regressed one is not", () => {
+  it("FAILS when the CLEAN parse cannot reach the floor, even though the regressed one does", () => {
     // The asymmetry that makes this check necessary, and the defect it closes. The regressed parse
     // is several times SLOWER than the real one, so a fixture on which the real gate would skip
     // `phase-too-short` on every single run can still give the self-check's own phases a comfortable
@@ -125,9 +125,14 @@ describe("assertScalingGateFires: the precondition side", () => {
     // structurally impossible. It only is if the clean side is checked too.
     const clock = installFakeClock();
     const lines: string[] = [];
-    // Clean: 2 inputs x 10 units x 0.1 = 2 ms, under MIN_PHASE_MS. Regressed: 2 x 20 = 40 ms, well
-    // over it, so the signal side alone would have been perfectly happy.
-    const opts = fixture(clock, { inputs: 2, size: 10, cleanPerUnit: 0.1 }, lines);
+    // Clean: 1 ms a call while the count axis warms (two calls for the equality check, then 50-pass
+    // batches, stable after ten), then nothing, so no count of passes lifts it over MIN_PHASE_MS.
+    // Regressed: 20 ms an input, well over it, so the signal side alone would have been happy.
+    let calls = 0;
+    const opts: ScalingGateOptions<Costed, number> = {
+      ...fixture(clock, { inputs: 1, size: 10, cleanPerUnit: 0.1 }, lines),
+      parse: costingParse(clock, () => (calls++ < 502 ? 1 : 0)),
+    };
 
     let thrown: (Error & { operator?: string; actual?: number }) | undefined;
     try {
@@ -140,7 +145,7 @@ describe("assertScalingGateFires: the precondition side", () => {
     }
 
     expect(thrown?.operator).toBe("perf-self-check");
-    expect(thrown?.actual).toBe(2);
+    expect(thrown?.actual).toBe(0);
     expect(thrown?.message).toContain("CLEAN base phase");
     expect(thrown?.message).toMatch(/MIN_PHASE_MS 4 ms/);
     expect(thrown?.message).toContain("Grow this axis's fixture");
@@ -153,13 +158,18 @@ describe("assertScalingGateFires: the precondition side", () => {
   });
 
   it("checks the precondition on the size axis too, not only the count axis", () => {
-    // Count axis healthy (8 inputs x 10 units x 0.2 = 16 ms), size axis starved (its `inputs` is
-    // what differs), so the failure must come from the size axis specifically.
+    // Count axis healthy (8 inputs x 10 units x 0.2 = 16 ms), size axis starved: its inputs (size
+    // 11, so the parse can tell them apart) cost 1 ms for the two equality calls and the warmup,
+    // then nothing, so the failure must come from the size axis specifically.
     const clock = installFakeClock();
     const lines: string[] = [];
+    let sizeCalls = 0;
     const opts: ScalingGateOptions<Costed, number> = {
       ...fixture(clock, { inputs: 8, size: 10, cleanPerUnit: 0.2 }, lines),
-      size: { inputs: 1, size: 10, generate: (i, size) => ({ i, size }) },
+      parse: costingParse(clock, (input: Costed) =>
+        input.size === 10 ? 2 : sizeCalls++ < 502 ? 1 : 0,
+      ),
+      size: { inputs: 1, size: 11, generate: (i, size) => ({ i, size }) },
     };
 
     let thrown: (Error & { actual?: number }) | undefined;
@@ -172,7 +182,7 @@ describe("assertScalingGateFires: the precondition side", () => {
       thrown = error as Error & { actual?: number };
     }
     expect(thrown?.message).toContain("precondition on the size axis");
-    expect(thrown?.actual).toBe(2);
+    expect(thrown?.actual).toBe(0);
   });
 
   it("FAILS when the CLEAN parse's warmup never settles", () => {

@@ -184,7 +184,10 @@ export function choosePasses<TInput, TResult>(
 
 /** The outcome of one axis's warmup. @internal */
 export interface WarmupReport {
-  /** Whether the stability rule was satisfied before `WARMUP_MAX_MS`. */
+  /**
+   * Whether the stability rule was satisfied before `WARMUP_MAX_MS`. When it was not, the gate
+   * measures only if the base phase times the same again (see {@link confirmsSteady}).
+   */
   readonly stable: boolean;
   /** Total wall time spent warming, in milliseconds. */
   readonly elapsedMs: number;
@@ -215,6 +218,23 @@ export function batchesAreStable(batches: readonly number[]): boolean {
 }
 
 /**
+ * Whether a base phase timed after a warmup that did not settle was timed on a steady runtime: its
+ * `min` and the `min` of the same base phase timed again, after the scaled phase, lie within
+ * `WARMUP_STABLE_TOL` of the later one. The tolerance is the one the warmup rule calls steady.
+ *
+ * The check is two-sided on purpose. A base phase that reads slower than its repeat was timed while
+ * the runtime still sped up, and a slow base lowers the ratio, which can hide a quadratic. A base
+ * phase that reads faster than its repeat was timed before the runtime slowed down, which raises the
+ * ratio. The gate answers in neither case.
+ *
+ * @internal
+ */
+export function confirmsSteady(firstMin: number, againMin: number): boolean {
+  if (!(firstMin > 0) || !(againMin > 0)) return false;
+  return Math.abs(firstMin - againMin) / againMin <= PERF_CONTRACT.WARMUP_STABLE_TOL;
+}
+
+/**
  * Time-budgeted warmup with a stability rule: never a fixed invocation count.
  *
  * W1 is structural, not a tuning observation: V8's `InterruptBudgetFor()` returns
@@ -232,9 +252,10 @@ export function batchesAreStable(batches: readonly number[]): boolean {
  * 1. A batch runs *whole passes* until at least `WARMUP_BATCH_MS` has been timed, so a corpus whose
  *    single pass already exceeds 50 ms degenerates to one-pass batches. The stability rule then
  *    evaluates at exactly the per-pass granularity ADR 0001 §2 measures as satisfiable in as few as
- *    **1.0%** of already-warm phases, so such a package is likely to hit `warmup-unstable`. That
- *    fails safe (a loud skip, never a silent pass) and the ADR's stated remedy is to raise
- *    `WARMUP_BATCH_MS` under its review triggers, not to special-case it here.
+ *    **1.0%** of already-warm phases, so such a warmup is likely to end unsettled, and a pass longer
+ *    than a third of `WARMUP_MAX_MS` cannot give the rule three batches at all. An unsettled warmup
+ *    is not by itself a skip: the gate times its phases, times the base phase again, and answers only
+ *    when {@link confirmsSteady} holds; otherwise it skips `warmup-unstable`.
  * 2. `WarmupReport.batches` is **milliseconds per pass**, not the raw batch total. ADR 0001 §2 says
  *    "batch timings"; normalising is the only reading that is a statistic at all, since batches can
  *    contain different pass counts as the runtime tiers up, and comparing a 6-pass total against a

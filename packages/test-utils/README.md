@@ -411,8 +411,9 @@ The gate measures warm, steady-state cost only: each phase's figure is the faste
 over the same inputs, taken after the warmup. A first-call cost, or a cost that only shows with cold
 caches, is not seen, with or without self-sizing; repeating the same inputs keeps them warmer still.
 
-It is off by default: a gate that does not ask runs one pass a rep, exactly as before. Adopting it
-is one line, and the fixture can then shrink back to the size the **self-check** needs, since
+A gate that does not ask runs one pass a rep, exactly as before, unless that base phase is under
+the floor: then it sizes itself to the default 20 ms target instead of skipping `phase-too-short`,
+and says so in a `self-sized:` line. Asking for it is one line, and the fixture can then shrink back to the size the **self-check** needs, since
 repetition lifts a phase over the floor but not a signal over the ceiling: a real quadratic's signal
 climbs only with the size of each input, so `assertScalingGateFires` still fails a size axis too
 small to show one.
@@ -447,7 +448,10 @@ small to show one.
 
 A performance measurement must never report a confident wrong answer. When the preconditions for a
 ratio do not hold (`phase-too-short`, `warmup-unstable`) the gate **skips loudly** on stderr and
-returns `status: "skipped"`. **A skip is not a pass**; read the returned report if you want one to
+returns `status: "skipped"`. A warmup that has not settled by `WARMUP_MAX_MS` is not by itself a
+skip: the gate times both phases, times the base phase again after the scaled one, and answers only
+when the two base minimums agree within 5%, with a note on stderr and the repeat in the axis
+report's `confirmation`. When they disagree it skips `warmup-unstable`. **A skip is not a pass**; read the returned report if you want one to
 fail your suite. Both bounds are asserted: the ceiling catches the complexity regression, the floor
 catches the two phases having received the same workload.
 
