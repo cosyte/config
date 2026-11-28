@@ -467,6 +467,47 @@ describe("a scaffolded parser is born format-clean", () => {
     },
     SPAWN_TIMEOUT,
   );
+
+  it(
+    "keeps the workflow tooling checkouts out of the whole-tree glob, so the release job can format",
+    () => {
+      // The shared CI, release and mutation workflows clone their tooling into these directories
+      // inside the caller's workspace, and the release job then runs `pnpm run version`, which ends
+      // in `cosyte-process format`. The clones are untracked and not in `.gitignore`, and they carry
+      // malformed fixtures on purpose. A file prettier cannot parse is planted in each, and the same
+      // tree with the three lines removed from `.prettierignore` is the negative control: without
+      // them the check exits 2 on every planted file, so this is not a property the glob had anyway.
+      const checkouts = [
+        ".cosyte-ci-tooling",
+        ".cosyte-mutation-tooling",
+        ".cosyte-release-tooling",
+      ];
+      const source = emitted.get("shortest-real") as string;
+      const guarded = mkdtempSync(join(root, "tooling-"));
+      cpSync(source, guarded, { recursive: true });
+      for (const checkout of checkouts) {
+        mkdirSync(join(guarded, checkout, "fixtures"), { recursive: true });
+        writeFileSync(join(guarded, checkout, "fixtures", "broken.json"), '{ "kind": \n');
+      }
+
+      const control = mkdtempSync(join(root, "tooling-unguarded-"));
+      cpSync(guarded, control, { recursive: true });
+      const ignoreFile = join(control, ".prettierignore");
+      const kept = readFileSync(ignoreFile, "utf8")
+        .split("\n")
+        .filter((line) => !checkouts.includes(line.replace(/\/$/, "")));
+      writeFileSync(ignoreFile, kept.join("\n"));
+
+      const unguarded = formatCheck(control);
+      expect(unguarded.code, unguarded.out).toBe(2);
+      for (const checkout of checkouts) {
+        expect(unguarded.out).toContain(`${checkout}/fixtures/broken.json`);
+      }
+      const result = formatCheck(guarded);
+      expect(result.code, result.out).toBe(0);
+    },
+    SPAWN_TIMEOUT,
+  );
 });
 
 describe("counterfactual: the same generator without its format step", () => {

@@ -2,8 +2,8 @@
 #
 # The emitted `format` / `format:check` scripts are one `**/*.{ext,...}` glob rather than a list of
 # path patterns, so a directory added to this template is read by the formatter without anyone
-# remembering to widen a list. This file is the other half of that, and exactly ONE line in it is
-# load-bearing today.
+# remembering to widen a list. This file is the other half of that, and four lines in it are
+# load-bearing today: `pnpm-lock.yaml`, and the three workflow tooling checkouts at the end.
 #
 # MEASURED, on a copy of an emitted tree carrying a built `dist/`, a `coverage/`, an installed
 # `node_modules/`, a `.pnpm-store/` and a `pnpm-lock.yaml`: with this file absent the whole-tree
@@ -41,3 +41,11 @@ node_modules/
 
 # Git / VCS internals
 .git/
+
+# The shared CI, release and mutation workflows check their tooling out inside the workspace for
+# the length of a job. Those checkouts are another repository's files, untracked and not in
+# `.gitignore`, and they carry deliberately malformed fixtures, so the whole-tree glob reaches
+# them and the release job's `pnpm run version` fails in its format step without these lines.
+.cosyte-ci-tooling/
+.cosyte-mutation-tooling/
+.cosyte-release-tooling/
