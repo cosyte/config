@@ -301,10 +301,14 @@ describe("the package shape", () => {
       "quality:raise": "cosyte-ratchet raise",
       mutate: "cosyte-mutate",
       "mutate:full": "cosyte-mutate full",
-      "api-surface": "tsx scripts/api-surface.ts",
+      "api-surface": "cosyte-api-surface",
     });
     // No local copy of a shared gate or tool rides along beside its command.
-    for (const copy of ["scripts/attw.mjs", "scripts/build-docs-artifacts.sh"]) {
+    for (const copy of [
+      "scripts/attw.mjs",
+      "scripts/build-docs-artifacts.sh",
+      "scripts/api-surface.ts",
+    ]) {
       expect(existsSync(join(repo, ...copy.split("/"))), copy).toBe(false);
     }
   });

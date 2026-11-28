@@ -54,8 +54,8 @@ pnpm check:no-internal-refs
   adds a changeset with `pnpm changeset`, and every changeset is a `patch`. A change to tests,
   `docs-content/`, scripts, or CI adds none.
 - After a change to an export or its doc comment, run `pnpm docs:reference` and commit the pages
-  under `docs-content/api/`; after `pnpm build`, run `pnpm api-surface` and, for an intended
-  change, `pnpm api-surface --write`.
+  under `docs-content/api/`; after `pnpm build`, run `pnpm api-surface --all` and, for an
+  intended change, `pnpm api-surface --all --write`.
 
 ## Contributing
 

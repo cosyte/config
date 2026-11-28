@@ -205,6 +205,7 @@ CATALOG.engine.displayName; // => "Pathways"
 | `@cosyte/script-utils/changes`       | `readChanges({ base })`, the lines a change touched against a base ref, read from git        |
 | `@cosyte/script-utils/docs-content`  | `runDocsContentCheck(options)` and `checkDocsContent(input)`, the docs-content check         |
 | `@cosyte/script-utils/release-pr`    | `runReleasePrCheck(options)` and `checkReleasePr(input)`, the release pull request check     |
+| `@cosyte/script-utils/api-surface`   | `runApiSurface(options)` and `entryPoints(manifest)`, the export-surface record and check    |
 
 They are separate subpaths because they are separately adoptable: a repo can take the entry-point
 guard without taking a position on PHI scanning, a repo can take the internal-reference gate without
@@ -267,6 +268,7 @@ npx -y -p @cosyte/script-utils@0.1.14 cosyte-readme   # or one gate's own bin
 | `cosyte-ratchet`       | `ratchet`              | the coverage and mutation ratchet             |
 | `cosyte-docs-content`  | `docs-content`         | the docs-content structure check              |
 | `cosyte-release-pr`    | `release-pr`           | the release pull request check                |
+| `cosyte-api-surface`   | `api-surface`          | the export-surface record and drift check     |
 
 Each runs over the working directory, takes the arguments its gate takes, exits with the gate's own
 code, and prints what it does with `--help`. `script-utils` with no command prints the list and exits 2.
@@ -538,6 +540,48 @@ import { checkChangeset, checkVersionScript } from "@cosyte/script-utils/release
 
 checkVersionScript({ version: "changeset version && cosyte-process sync-version" })[0]?.rule; // => "version-script"
 checkChangeset(".changeset/a.md", '---\n"@cosyte/demo": patch\n---\n\nA short sentence.\n').length; // => 0
+```
+
+### The export-surface record
+
+`@cosyte/script-utils/api-surface` records a package's public export surface from its built
+declarations, one record per entry point under `release/`, and fails a build that no longer matches
+it. A bundler assembles the declarations from a barrel, and neither lint, typecheck, nor the tests
+fail when an export leaves them. Run it after `pnpm build`:
+
+```sh
+cosyte-api-surface                      # the root entry point
+cosyte-api-surface --entry arbitraries  # one subpath
+cosyte-api-surface --all                # every entry point
+cosyte-api-surface --all --write        # regenerate every record, for an intended change
+```
+
+The entry points are the keys of `exports` in `package.json` that name declarations: `.` is
+`index`, recorded in `release/public-api.json`, and `./<name>` is `<name>`, recorded in
+`release/public-api-<name>.json`. The declarations are the `types` an `import` resolves.
+`--declarations <path>` reads another build (a test builds into a temporary folder) and
+`--inventory <path>` another record. Where a subpath's declarations import the package by name, the
+name resolves to the root entry's declarations in the same build.
+
+A record lists each export by name with its kind, its printed type, and its public members, sorted.
+It is printed by the `typescript` the package installs, and records that version, so the package
+must install it; a record derived under another version is drift. A check never rewrites the
+record: `--write` does, and its diff is reviewed.
+
+Exit 0 the surface matches (or was written), 1 it drifted, with each export added, removed or
+changed named, and 2 the check could not run: an argument it does not take, no `typescript`, or
+declarations or a record that is absent, empty, or unreadable. An empty surface is never a match.
+
+A library that kept its own `scripts/api-surface.ts` switches without regenerating: the record
+layout is the same byte for byte, and the check does not compare `$comment`, the one line the next
+`--write` changes.
+
+```ts runnable
+import { differences, entryPoints } from "@cosyte/script-utils/api-surface";
+
+const [tables] = entryPoints({ name: "@cosyte/demo", exports: { "./tables": "./tables.d.ts" } });
+tables?.inventory; // => "release/public-api-tables.json"
+differences([], [{ name: "parseDemo", kind: "function", type: "", members: [] }]).length; // => 1
 ```
 
 ### The agent-notes checker, deprecated
