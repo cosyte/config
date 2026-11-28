@@ -48,6 +48,7 @@ import { AssertionError } from "node:assert/strict";
 import { PERF_CONTRACT, type PerfContractShape } from "./contract.js";
 import {
   choosePasses,
+  confirmsSteady,
   defaultWeigh,
   medianOf,
   minOf,
@@ -87,8 +88,11 @@ export type PerfAxis = "count" | "size";
  *   base phase in P0's whole 3,200-sample population was 4.14 ms; below that the ceiling is
  *   extrapolation, so the gate refuses rather than answers wrongly. It means the package's fixture
  *   is below the calibrated regime.
+ *   A gate that did not ask to size itself sizes itself before it gives this reason (see
+ *   `selfSize`), so it means no count of passes up to the cap reached the floor.
  * - `warmup-unstable`: `WARMUP_MAX_MS` elapsed without `WARMUP_STABLE_BATCHES` consecutive batches
- *   inside the tolerance, i.e. the runtime never reached steady state.
+ *   inside the tolerance, **and** the base phase, timed again after the scaled phase, did not agree
+ *   with its first timing within `WARMUP_STABLE_TOL`: the runtime was still moving while it measured.
  *
  * The memory runner adds `gc-unavailable` and `gc-unsettled` to this union when it lands.
  */
@@ -152,8 +156,9 @@ export interface ScalingGateOptions<TInput, TResult> {
   readonly report?: (line: string) => void;
   /**
    * Size each phase by repetition, so a fixture too fast for `MIN_PHASE_MS` on a fast runner is
-   * still measured. **Off by default**: a gate that does not ask times one pass per rep, exactly as
-   * before.
+   * still measured. A gate that does not ask times one pass per rep, and sizes itself at the default
+   * target only when that base phase is under `MIN_PHASE_MS`, where it would otherwise skip
+   * `phase-too-short`.
    *
    * With `true` (or `{ targetMs }`), after the warmup the gate counts how many passes over the base
    * corpus one rep needs to take at least `targetMs` (default {@link SELF_SIZE_TARGET_MS}, 20 ms),
@@ -190,6 +195,17 @@ export interface PhaseReport {
   readonly median: number;
 }
 
+/**
+ * The base phase timed a second time, after the scaled phase, when the warmup did not settle. Its
+ * `min` must agree with the first base phase's within `WARMUP_STABLE_TOL` for the gate to answer.
+ */
+export interface ConfirmationReport {
+  /** Every timed rep, in milliseconds, in the order taken. */
+  readonly samples: readonly number[];
+  /** `min(samples)`. */
+  readonly min: number;
+}
+
 /** One axis's outcome: either a ratio was measured and asserted, or the gate refused to answer. */
 export type AxisReport<A extends PerfAxis = PerfAxis> =
   | {
@@ -200,6 +216,8 @@ export type AxisReport<A extends PerfAxis = PerfAxis> =
       readonly scaled: PhaseReport;
       /** `min(scaled) / min(base)`. Asserted against the floor and the ceiling. */
       readonly ratio: number;
+      /** The base phase timed again, when the warmup did not settle; `null` when it did. */
+      readonly confirmation: ConfirmationReport | null;
       readonly diagnostic: string;
     }
   | {
@@ -210,6 +228,8 @@ export type AxisReport<A extends PerfAxis = PerfAxis> =
       /** `null` when the warmup never reached a phase. */
       readonly base: PhaseReport | null;
       readonly scaled: PhaseReport | null;
+      /** The base phase timed again, when the warmup did not settle; `null` when it did. */
+      readonly confirmation: ConfirmationReport | null;
       readonly diagnostic: string;
     };
 
@@ -266,6 +286,84 @@ export function selfSizeLine(passes: number, targetMs: number): string {
   );
 }
 
+/**
+ * The diagnostic line naming the count a gate that did not ask to size itself chose, because one
+ * pass was under the floor. Shared with the self-check.
+ *
+ * @internal
+ */
+export function fallbackSizeLine(passes: number): string {
+  return (
+    `  self-sized: ${String(passes)} passes per rep (one pass was under MIN_PHASE_MS ` +
+    `${String(PERF_CONTRACT.MIN_PHASE_MS)} ms, so the gate sized itself to the default target ` +
+    `${String(SELF_SIZE_TARGET_MS)} ms; the scaled phase runs the same count, so the ratio is unchanged)`
+  );
+}
+
+/**
+ * The diagnostic line for the base phase timed again after an unsettled warmup. Shared with the
+ * self-check.
+ *
+ * @internal
+ */
+export function confirmationLine(confirmation: ConfirmationReport): string {
+  return (
+    "  confirm: base phase timed again after the scaled phase: " +
+    `min ${String(confirmation.min)} ms | samples [${confirmation.samples.join(", ")}]`
+  );
+}
+
+/** @internal */
+export function confirmationReport(samples: readonly number[]): ConfirmationReport {
+  return { samples: samples.map(round4), min: round4(minOf(samples)) };
+}
+
+/** What {@link timeAxis} timed. @internal */
+export interface TimedAxis {
+  /** Passes per rep, the same on every phase it timed. */
+  readonly passes: number;
+  /**
+   * The target the count was chosen for: the caller's own, the default when a gate that did not
+   * ask had to size itself, or `null` when it ran one pass a rep.
+   */
+  readonly targetMs: number | null;
+  /** Whether the target is the default, chosen because one pass was under the floor. */
+  readonly fallback: boolean;
+  readonly base: readonly number[];
+  /** Empty-corpus reps when the caller passed no scaled inputs. */
+  readonly scaled: readonly number[];
+}
+
+/**
+ * Time one axis's base phase and its scaled phase, at the same passes per rep (an empty scaled
+ * corpus times nothing, for a caller that needs the base phase only). With no target (the gate did not ask to size itself) it runs one pass a rep, and when that
+ * base phase's `min` is under `MIN_PHASE_MS`, where the gate would skip `phase-too-short`, it chooses
+ * a count for {@link SELF_SIZE_TARGET_MS} and times both phases again at that count. A base phase
+ * that already clears the floor at one pass is timed once, exactly as before. Shared with the
+ * self-check, so the precondition answers for the gate as run.
+ *
+ * @internal
+ */
+export function timeAxis<TInput, TResult>(
+  base: readonly TInput[],
+  scaled: readonly TInput[],
+  parse: (input: TInput) => TResult,
+  weigh: (result: TResult) => number,
+  targetMs: number | null,
+): TimedAxis {
+  const run = (passes: number) => ({
+    base: timePhase(base, parse, weigh, passes),
+    scaled: timePhase(scaled, parse, weigh, passes),
+  });
+  const passes = choosePasses(base, parse, weigh, targetMs);
+  const first = run(passes);
+  if (targetMs !== null || round4(minOf(first.base)) >= PERF_CONTRACT.MIN_PHASE_MS) {
+    return { passes, targetMs, fallback: false, ...first };
+  }
+  const sized = choosePasses(base, parse, weigh, SELF_SIZE_TARGET_MS);
+  return { passes: sized, targetMs: SELF_SIZE_TARGET_MS, fallback: true, ...run(sized) };
+}
+
 function phaseReport(
   phase: "base" | "scaled",
   inputs: number,
@@ -293,6 +391,7 @@ function describe(
   ratio: number | null,
   headline: string,
   sizing: string | null = null,
+  confirmation: ConfirmationReport | null = null,
 ): string {
   const lines = [
     `[@cosyte/test-utils/perf] ${name}: ${axis} axis: ${headline}`,
@@ -312,6 +411,7 @@ function describe(
         ` | min ${String(p.min)} ms | median ${String(p.median)} ms | samples [${p.samples.join(", ")}]`,
     );
   }
+  if (confirmation !== null) lines.push(confirmationLine(confirmation));
   if (ratio !== null) lines.push(`  ratio:   ${String(round4(ratio))}`);
   lines.push(
     "  (diagnostics carry sizes, counts and timings only: never input content. ADR 0001.)",
@@ -339,34 +439,15 @@ function runAxis<TInput, TResult, A extends PerfAxis>(
 
   const targetMs = selfSizeTarget(options.selfSize);
   const warmup = warmUp(baseCorpus, parse, weigh);
-  if (!warmup.stable) {
-    const diagnostic = describe(
-      name,
-      axis,
-      warmup,
-      null,
-      null,
-      null,
-      `SKIPPED (warmup-unstable): ${String(PERF_CONTRACT.WARMUP_MAX_MS)} ms elapsed without ` +
-        `${String(PERF_CONTRACT.WARMUP_STABLE_BATCHES)} consecutive batches within ` +
-        `+/-${String(PERF_CONTRACT.WARMUP_STABLE_TOL * 100)}% of their median. A skip is NOT a pass.`,
-    );
-    report(diagnostic);
-    return {
-      axis,
-      status: "skipped",
-      skipReason: "warmup-unstable",
-      warmup,
-      base: null,
-      scaled: null,
-      diagnostic,
-    };
-  }
 
-  const passes = choosePasses(baseCorpus, parse, weigh, targetMs);
   const sinkBefore = perfSink.value;
-  const baseSamples = timePhase(baseCorpus, parse, weigh, passes);
-  const scaledSamples = timePhase(scaledCorpus, parse, weigh, passes);
+  const timed = timeAxis(baseCorpus, scaledCorpus, parse, weigh, targetMs);
+  // After a warmup that did not settle, time the base phase again, after the scaled phase. Two base
+  // minimums that agree show the runtime did not move across the measurement; it is the warmup
+  // rule's own tolerance, read on the statistic the ratio uses.
+  const confirmation = warmup.stable
+    ? null
+    : confirmationReport(timePhase(baseCorpus, parse, weigh, timed.passes));
   if (perfSink.value === sinkBefore) {
     throw new AssertionError({
       message:
@@ -377,9 +458,45 @@ function runAxis<TInput, TResult, A extends PerfAxis>(
     });
   }
 
-  const base = phaseReport("base", baseCorpus.length, passes, baseSize, baseSamples);
-  const sizing = targetMs === null ? null : selfSizeLine(passes, targetMs);
-  const scaled = phaseReport("scaled", scaledCorpus.length, passes, scaledSize, scaledSamples);
+  const { passes } = timed;
+  const base = phaseReport("base", baseCorpus.length, passes, baseSize, timed.base);
+  const scaled = phaseReport("scaled", scaledCorpus.length, passes, scaledSize, timed.scaled);
+  const sizing =
+    timed.targetMs === null
+      ? null
+      : timed.fallback
+        ? fallbackSizeLine(passes)
+        : selfSizeLine(passes, timed.targetMs);
+
+  if (confirmation !== null && !confirmsSteady(base.min, confirmation.min)) {
+    const diagnostic = describe(
+      name,
+      axis,
+      warmup,
+      base,
+      scaled,
+      null,
+      `SKIPPED (warmup-unstable): ${String(PERF_CONTRACT.WARMUP_MAX_MS)} ms elapsed without ` +
+        `${String(PERF_CONTRACT.WARMUP_STABLE_BATCHES)} consecutive batches within ` +
+        `+/-${String(PERF_CONTRACT.WARMUP_STABLE_TOL * 100)}% of their median, and the base phase ` +
+        `timed again (min ${String(confirmation.min)} ms) is not within ` +
+        `+/-${String(PERF_CONTRACT.WARMUP_STABLE_TOL * 100)}% of the first ` +
+        `(${String(base.min)} ms): the runtime moved while it measured. A skip is NOT a pass.`,
+      sizing,
+      confirmation,
+    );
+    report(diagnostic);
+    return {
+      axis,
+      status: "skipped",
+      skipReason: "warmup-unstable",
+      warmup,
+      base,
+      scaled,
+      confirmation,
+      diagnostic,
+    };
+  }
 
   if (base.min < PERF_CONTRACT.MIN_PHASE_MS) {
     const diagnostic = describe(
@@ -395,6 +512,7 @@ function runAxis<TInput, TResult, A extends PerfAxis>(
         ", so the ceiling would be extrapolation. " +
         "This fixture is below the calibrated regime: grow it. A skip is NOT a pass.",
       sizing,
+      confirmation,
     );
     report(diagnostic);
     return {
@@ -404,12 +522,27 @@ function runAxis<TInput, TResult, A extends PerfAxis>(
       warmup,
       base,
       scaled,
+      confirmation,
       diagnostic,
     };
   }
 
   const ratio = scaled.min / base.min;
-  const measured = describe(name, axis, warmup, base, scaled, ratio, "measured", sizing);
+  const measured = describe(
+    name,
+    axis,
+    warmup,
+    base,
+    scaled,
+    ratio,
+    confirmation === null
+      ? "measured"
+      : `measured (warmup did not settle by WARMUP_MAX_MS ${String(PERF_CONTRACT.WARMUP_MAX_MS)} ms, ` +
+          "and the base phase timed again agrees with the first within " +
+          `+/-${String(PERF_CONTRACT.WARMUP_STABLE_TOL * 100)}%, so the runtime was steady while it measured)`,
+    sizing,
+    confirmation,
+  );
 
   if (ratio > PERF_CONTRACT.RATIO_CEILING) {
     throw new AssertionError({
@@ -436,6 +569,9 @@ function runAxis<TInput, TResult, A extends PerfAxis>(
     });
   }
 
+  // A ratio measured after an unsettled warmup is reported as a note on the skip channel, so a CI
+  // log shows that the confirmation was what let the gate answer.
+  if (confirmation !== null) report(measured);
   return {
     axis,
     status: "measured",
@@ -443,6 +579,7 @@ function runAxis<TInput, TResult, A extends PerfAxis>(
     base,
     scaled,
     ratio: round4(ratio),
+    confirmation,
     diagnostic: measured,
   };
 }

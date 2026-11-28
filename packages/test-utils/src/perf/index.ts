@@ -87,6 +87,7 @@ export {
   SELF_SIZE_TARGET_MS,
   scalingGate,
   type AxisReport,
+  type ConfirmationReport,
   type CountAxisFixture,
   type PerfAxis,
   type PerfSkipReason,

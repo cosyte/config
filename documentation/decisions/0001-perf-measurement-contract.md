@@ -107,6 +107,36 @@ The rule:
 > loudly** with reason `warmup-unstable`: never measure anyway. Warmup runs once per axis, before
 > either phase: both phases exercise the same code path.
 
+**Amended (2026-11-28).** An unsettled warmup is no longer a skip by itself. A pass longer than a
+third of the cap cannot give three batches at all, and a runner whose passes stall now and then can
+give batches that never agree three in a row while the fastest of five reps is the same every time:
+both skipped on unchanged code in CI. When the warmup ends unsettled, the gate times both phases,
+then times the base phase again after the scaled phase, and answers only when the two base `min`
+values lie within `WARMUP_STABLE_TOL` of each other: the runtime did not move across the
+measurement, read on the statistic the ratio uses. Otherwise it skips `warmup-unstable` as before.
+A warmup that settles is followed by exactly the measurement it always was, so the runs this
+calibration describes are unchanged; no constant moved.
+
+The false-alarm side was re-checked with the P2 harness (`experiments/perf-p2-false-alarm/`,
+unchanged: Node 22.23.4, the linear workload, one fresh process per run, so every fire is a false
+alarm). Each sweep ran 200 runs of the engine before the amendment and 200 after it, alternating run
+by run on one 16-thread developer machine. These are not GitHub-hosted runner numbers.
+
+| Sweep                                                  | Fires before | Fires after | Skips before                      | Skips after         |
+| ------------------------------------------------------ | -----------: | ----------: | --------------------------------- | ------------------- |
+| Quiet machine: the P2 method                           |        0/200 |       0/200 | 189 count axes, `phase-too-short` | none                |
+| Pinned to 4 cores beside 2 busy loops                  |        0/200 |       0/200 | 196 count axes, `phase-too-short` | none                |
+| One core shared with a load busy 40 ms in every 170 ms |        0/200 |   **4/200** | 188 runs with a skip              | 72 runs with a skip |
+
+By the P2 method the amended engine meets the clause, 0 fires in 200, as the engine before it did,
+while measuring every count axis that engine skipped on this machine. The third sweep is a stand-in
+for the stalling runners seen in CI, written for this check, and stricter than the P2 method. Its
+four fires were all on the size axis (8.00, 8.25, 8.53, 9.12). Three came after a warmup that
+settled, which is the path the engine before the amendment also runs; that engine fired on none of
+its 37 measured size axes there because it skipped the other 163. One came through the repeat
+check (base 8.68 ms, repeat 8.74 ms). The bursty-load result should be re-checked on GitHub-hosted
+runners once this engine is published.
+
 **The batch length is load-bearing and is not a free choice**, because relative jitter shrinks as the
 batch grows, so the same ±5% means different things at different granularities. Evaluated at the
 granularity of a single pass, the rule is frequently unsatisfiable even at steady state. Measured on
@@ -350,6 +380,11 @@ passing silently or failing, when:
 | `warmup-unstable` | `WARMUP_MAX_MS` elapsed without `WARMUP_STABLE_BATCHES` inside the tolerance |
 | `gc-unavailable`  | a byte figure was requested and `globalThis.gc` is absent                    |
 | `gc-unsettled`    | `GC_MAX_ROUNDS` reached without two consecutive settled rounds               |
+
+Amended (2026-11-28): `warmup-unstable` also needs the base phase, timed again after the scaled
+phase, to disagree with its first timing by more than `WARMUP_STABLE_TOL` (see section 2). And a
+base phase under the floor at one pass is first repeated until it reaches 20 ms, both phases at the
+same count, so `phase-too-short` means no count of passes up to 65,536 reached the floor.
 
 A skip is not a pass. `phase-too-short` in particular means the package's fixture is below the
 calibrated regime, and §5's self-check is what turns that into a build failure rather than a

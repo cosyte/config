@@ -62,8 +62,9 @@ export interface PerfContractShape {
   readonly WARMUP_BATCH_MS: number;
   /**
    * Hard cap on total warmup, in milliseconds. **5 000**: judgement, no measured basis. Bounds the
-   * fleet cost and leaves ~100 batches of headroom, so the cap is reached only by a genuinely
-   * unsettled runtime.
+   * fleet cost and leaves ~100 batches of headroom. A pass longer than a third of the cap reaches
+   * it with fewer than three batches, so reaching it is not by itself a skip: the gate then times the
+   * base phase twice and answers only when the two agree within `WARMUP_STABLE_TOL`.
    */
   readonly WARMUP_MAX_MS: number;
   /**

@@ -228,18 +228,43 @@ describe("scalingGate: the floor fires", () => {
 });
 
 describe("scalingGate: the fail-safe skips", () => {
-  it("skips loudly with `phase-too-short` rather than extrapolating below the calibrated regime", () => {
+  it("sizes a 3 ms base phase by repetition rather than extrapolating from it", () => {
     const clock = installFakeClock();
     const lines: string[] = [];
     // 3 inputs x 1 ms = a 3 ms base phase, under MIN_PHASE_MS. The fastest base phase in P0's whole
     // 3,200-sample population was 4.14 ms; below that the ceiling is extrapolation, so the gate
-    // refuses to answer rather than answering wrongly.
+    // repeats the phase until it reaches the default target instead of answering from it.
     const report = scalingGate(options(clock, "sub-threshold fixture", 1, 4, 3, lines));
+
+    expect(report.count.status).toBe("measured");
+    if (report.count.status !== "measured") return;
+    expect(report.count.base.passes).toBe(7);
+    expect(report.count.base.min).toBe(21);
+    expect(report.count.ratio).toBe(4);
+    expect(lines).toEqual([]);
+  });
+
+  it("skips loudly with `phase-too-short` when no count of passes reaches the floor", () => {
+    const clock = installFakeClock();
+    const lines: string[] = [];
+    // 1 ms an input while it warms (3 inputs a pass: 17-pass batches, stable after ten, so 510
+    // calls) and nothing afterwards, so the base phase stays at 0 ms at every count of passes.
+    // The count axis's inputs carry no cost of their own (`ms: 0`), so only they are freed; the
+    // size axis is an ordinary fixture.
+    let calls = 0;
+    const report = scalingGate<Costed, number>({
+      ...options(clock, "sub-threshold fixture", 1, 4, 3, lines),
+      count: { n: 3, generate: (i) => ({ i, ms: 0 }) },
+      parse: costingParse(clock, (input: Costed) =>
+        input.ms === 0 ? (calls++ < 510 ? 1 : 0) : input.ms,
+      ),
+    });
 
     expect(report.count.status).toBe("skipped");
     if (report.count.status !== "skipped") return;
+    expect(report.count.warmup.stable).toBe(true);
     expect(report.count.skipReason).toBe("phase-too-short");
-    expect(report.count.base?.min).toBe(3);
+    expect(report.count.base?.min).toBe(0);
     // It measured both phases before refusing, so the diagnostic can show what it saw.
     expect(report.count.base?.samples).toHaveLength(PERF_CONTRACT.REPS);
     expect(report.count.scaled?.samples).toHaveLength(PERF_CONTRACT.REPS);
@@ -263,7 +288,8 @@ describe("scalingGate: the fail-safe skips", () => {
     const clock = installFakeClock();
     const lines: string[] = [];
     // A cost that grows 10% per pass can never satisfy "three consecutive batches within +/-5% of
-    // their median", so WARMUP_MAX_MS is reached and the gate refuses: without ever timing a phase.
+    // their median", so WARMUP_MAX_MS is reached. The gate then times its phases and the base phase
+    // again, and the two base phases disagree by far more than 5%, so it refuses.
     let cost = 8;
     const report = scalingGate<Costed, number>({
       ...options(clock, "never settles", 2, 8, 4, lines),
@@ -277,15 +303,19 @@ describe("scalingGate: the fail-safe skips", () => {
       expect(axis.status).toBe("skipped");
       if (axis.status !== "skipped") continue;
       expect(axis.skipReason).toBe("warmup-unstable");
-      // Never measured anyway: no phase was timed at all.
-      expect(axis.base).toBeNull();
-      expect(axis.scaled).toBeNull();
+      // Timed, then refused: the base phase timed again is far slower than the first.
+      expect(axis.base?.samples).toHaveLength(PERF_CONTRACT.REPS);
+      expect(axis.confirmation?.samples).toHaveLength(PERF_CONTRACT.REPS);
+      expect(axis.confirmation?.min).toBeGreaterThan(
+        (axis.base?.min ?? 0) * (1 + PERF_CONTRACT.WARMUP_STABLE_TOL),
+      );
       expect(axis.warmup.stable).toBe(false);
       expect(axis.warmup.elapsedMs).toBeGreaterThanOrEqual(PERF_CONTRACT.WARMUP_MAX_MS);
     }
     const emitted = lines.join("\n");
     expect(emitted).toContain("A skip is NOT a pass");
     expect(emitted).toContain("warmup-unstable");
+    expect(emitted).toContain("the runtime moved while it measured");
   });
 
   it("caps an unsettleable warmup at WARMUP_MAX_MS rather than looping forever", () => {
@@ -357,7 +387,11 @@ describe("scalingGate: every diagnostic names its own axis", () => {
   it("names the axis on a loud skip too", () => {
     const clock = installFakeClock();
     const lines: string[] = [];
-    scalingGate(options(clock, "axis naming on skip", 1, 4, 3, lines));
+    let cost = 8;
+    scalingGate<Costed, number>({
+      ...options(clock, "axis naming on skip", 1, 4, 3, lines),
+      parse: costingParse(clock, () => (cost *= 1.1)),
+    });
     expect(/: (count|size) axis[:\s]/.exec(lines[0] ?? "")?.[1]).toBe("count");
   });
 });

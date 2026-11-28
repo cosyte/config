@@ -51,7 +51,7 @@ import { AssertionError } from "node:assert/strict";
 
 import { PERF_CONTRACT } from "./contract.js";
 import {
-  choosePasses,
+  confirmsSteady,
   defaultWeigh,
   medianOf,
   minOf,
@@ -64,8 +64,12 @@ import {
 import {
   buildAxisBaseCorpus,
   buildAxisCorpora,
+  confirmationLine,
+  confirmationReport,
+  fallbackSizeLine,
   selfSizeLine,
   selfSizeTarget,
+  timeAxis,
   type PerfAxis,
   type ScalingGateOptions,
 } from "./scaling-gate.js";
@@ -228,8 +232,8 @@ export function assertScalingGateFires<TInput, TResult>(
   const report = options.report ?? toStderr;
   const { regressedParse } = injection;
   const targetMs = selfSizeTarget(options.selfSize);
-  const atPasses = (passes: number): string =>
-    targetMs === null ? "" : ` even at ${String(passes)} passes per rep`;
+  // A phase under the floor at one pass is always sized before it fails, so a failure names a count.
+  const atPasses = (passes: number): string => ` even at ${String(passes)} passes per rep`;
 
   const { base, scaled, baseSize, scaledSize } = buildAxisCorpora(axis, options);
   const label = `[@cosyte/test-utils/perf] ${options.name}: self-check on the ${axis} axis`;
@@ -282,18 +286,27 @@ export function assertScalingGateFires<TInput, TResult>(
       (corpus.baseSize === null ? "" : ` @ size ${String(corpus.baseSize)}`);
 
     const cleanWarmup = warmUp(corpus.base, options.parse, weigh);
-    if (!cleanWarmup.stable) {
-      fail(
-        `${preLabel}: FAILED, the CLEAN parse's warmup never settled ` +
-          `(${String(round4(cleanWarmup.elapsedMs))} ms, ${String(cleanWarmup.batches.length)} batches, ` +
-          `ms/pass ${cleanWarmup.batches.map(round4).join(", ")}). The real gate warms on \`parse\` on ` +
-          "this axis too, so it would skip `warmup-unstable` on every run, and a permanently-skipping " +
-          "gate reads green while blind. This is a build failure on purpose.",
-      );
-    }
     // Sized the way the real gate will size it, so the precondition answers for the gate as run.
-    const prePasses = choosePasses(corpus.base, options.parse, weigh, targetMs);
-    const min = minOf(timePhase(corpus.base, options.parse, weigh, prePasses));
+    const cleanTimed = timeAxis(corpus.base, [], options.parse, weigh, targetMs);
+    const prePasses = cleanTimed.passes;
+    const min = minOf(cleanTimed.base);
+    if (!cleanWarmup.stable) {
+      // The real gate answers after an unsettled warmup only when the base phase times the same
+      // again, so the precondition asks the same of the clean parse.
+      const again = confirmationReport(timePhase(corpus.base, options.parse, weigh, prePasses));
+      if (!confirmsSteady(round4(min), again.min)) {
+        fail(
+          `${preLabel}: FAILED, the CLEAN parse's warmup never settled ` +
+            `(${String(round4(cleanWarmup.elapsedMs))} ms, ${String(cleanWarmup.batches.length)} batches, ` +
+            `ms/pass ${cleanWarmup.batches.map(round4).join(", ")}), and its base phase timed again ` +
+            `(min ${String(again.min)} ms) is not within ` +
+            `+/-${String(PERF_CONTRACT.WARMUP_STABLE_TOL * 100)}% of the first ` +
+            `(${String(round4(min))} ms). The real gate warms on \`parse\` on this axis too, so it ` +
+            "would skip `warmup-unstable`, and a permanently-skipping gate reads green while blind. " +
+            "This is a build failure on purpose.",
+        );
+      }
+    }
     if (min < PERF_CONTRACT.MIN_PHASE_MS) {
       fail(
         `${preLabel}: FAILED, the CLEAN base phase measured ${String(round4(min))} ms` +
@@ -315,19 +328,24 @@ export function assertScalingGateFires<TInput, TResult>(
   };
 
   const warmup = warmUp(base, regressedParse, weigh);
-  if (!warmup.stable) {
+  const sinkBefore = perfSink.value;
+  const timed = timeAxis(base, scaled, regressedParse, weigh, targetMs);
+  const { passes } = timed;
+  const baseSamples = timed.base;
+  const scaledSamples = timed.scaled;
+  const confirmation = warmup.stable
+    ? null
+    : confirmationReport(timePhase(base, regressedParse, weigh, passes));
+  if (confirmation !== null && !confirmsSteady(round4(minOf(baseSamples)), confirmation.min)) {
     fail(
       `${label}: FAILED, warmup never settled (${String(round4(warmup.elapsedMs))} ms, ` +
-        `${String(warmup.batches.length)} batches, ms/pass ${warmup.batches.map(round4).join(", ")}). ` +
-        "The real gate would skip here, and a permanently-skipping gate reads green while blind. " +
-        "This is a build failure on purpose.",
+        `${String(warmup.batches.length)} batches, ms/pass ${warmup.batches.map(round4).join(", ")}), ` +
+        `and the base phase timed again (min ${String(confirmation.min)} ms) is not within ` +
+        `+/-${String(PERF_CONTRACT.WARMUP_STABLE_TOL * 100)}% of the first ` +
+        `(${String(round4(minOf(baseSamples)))} ms). The real gate would skip here, and a ` +
+        "permanently-skipping gate reads green while blind. This is a build failure on purpose.",
     );
   }
-
-  const passes = choosePasses(base, regressedParse, weigh, targetMs);
-  const sinkBefore = perfSink.value;
-  const baseSamples = timePhase(base, regressedParse, weigh, passes);
-  const scaledSamples = timePhase(scaled, regressedParse, weigh, passes);
   if (perfSink.value === sinkBefore) {
     fail(
       `${label}: FAILED, the sink never moved, so the measured loop may have been eliminated. ` +
@@ -356,14 +374,18 @@ export function assertScalingGateFires<TInput, TResult>(
       `samples [${baseSamples.map(round4).join(", ")}]`,
     `  scaled:  min ${String(round4(scaledMin))} ms | median ${String(round4(medianOf(scaledSamples)))} ms | ` +
       `samples [${scaledSamples.map(round4).join(", ")}]`,
-    `  warmup:  stable after ${String(round4(warmup.elapsedMs))} ms, ${String(warmup.passes)} passes`,
+    `  warmup:  ${warmup.stable ? "stable" : "UNSTABLE"} after ${String(round4(warmup.elapsedMs))} ms, ` +
+      `${String(warmup.passes)} passes`,
     `  clean:   base min ${String(cleanBaseMinMs.count)} ms (count) / ${String(cleanBaseMinMs.size)} ms ` +
       `(size), both >= MIN_PHASE_MS ${String(PERF_CONTRACT.MIN_PHASE_MS)} ms: the real gate can ` +
       "produce a ratio on both axes, not skip",
   ];
-  if (targetMs !== null) {
+  if (confirmation !== null) lines.push(confirmationLine(confirmation));
+  if (timed.targetMs !== null) {
+    lines.push(timed.fallback ? fallbackSizeLine(passes) : selfSizeLine(passes, timed.targetMs));
+  }
+  if (targetMs !== null || cleanPasses.count !== 1 || cleanPasses.size !== 1) {
     lines.push(
-      selfSizeLine(passes, targetMs),
       `  clean self-sized: ${String(cleanPasses.count)} (count) / ${String(cleanPasses.size)} (size) ` +
         "passes per rep",
     );

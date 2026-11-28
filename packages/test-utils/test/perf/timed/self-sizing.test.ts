@@ -1,13 +1,13 @@
 /**
- * Self-sizing on a real clock: a fixture far too small for `MIN_PHASE_MS`, which the gate without
- * self-sizing skips on every runner, is measured once the gate sizes its own phases, and a real
+ * Self-sizing on a real clock: a fixture far too small for `MIN_PHASE_MS` is measured once the gate
+ * sizes its own phases, whether it was asked to or found one pass under the floor, and a real
  * quadratic is still caught.
  *
  * The fixture is deliberately tiny: four admit messages against sixteen on the count axis, one
  * result message of 50 result lines against 200 on the size axis. One pass over either base corpus
- * takes microseconds, so the unsized gate's base phase is three orders of magnitude under the 4 ms
- * floor wherever it runs. That is the failure the libraries' gates kept hitting as their parsers got
- * faster, here made certain rather than left to the runner.
+ * takes microseconds, so a single pass is three orders of magnitude under the 4 ms floor wherever it
+ * runs. That is the failure the libraries' gates kept hitting as their parsers got faster, here made
+ * certain rather than left to the runner.
  *
  * Each case writes one `self-sizing:` line to stderr with the numbers it measured, so a CI log shows
  * the count chosen, the base phase before and after, and the ratio.
@@ -64,22 +64,15 @@ function note(label: string, axis: AxisReport): void {
 
 describe("self-sizing on a real clock", () => {
   it(
-    "measures the tiny fixture that the unsized gate skips",
+    "measures the tiny fixture, asked to size itself or not",
     () => {
-      const before = scalingGate(tiny(parseMessage, 50, false));
-      note("unsized", before.count);
-      note("unsized", before.size);
-      for (const axis of [before.count, before.size]) {
-        expect(axis.status, axis.diagnostic).toBe("skipped");
-        if (axis.status !== "skipped") continue;
-        expect(axis.skipReason).toBe("phase-too-short");
-        expect(axis.base?.passes).toBe(1);
-      }
-
+      const unasked = scalingGate(tiny(parseMessage, 50, false));
+      note("unasked", unasked.count);
+      note("unasked", unasked.size);
       const after = scalingGate(tiny(parseMessage, 50, true));
       note("self-sized", after.count);
       note("self-sized", after.size);
-      for (const axis of [after.count, after.size]) {
+      for (const axis of [unasked.count, unasked.size, after.count, after.size]) {
         expect(axis.status, axis.diagnostic).toBe("measured");
         if (axis.status !== "measured") continue;
         // It had to repeat to get there, and it ran the scaled phase the same number of times.

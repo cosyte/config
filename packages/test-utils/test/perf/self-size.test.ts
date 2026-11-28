@@ -8,8 +8,10 @@
  * the ratio alone: `k` passes over the scaled corpus against `k` passes over the base corpus is the
  * same ratio as one against one.
  *
- * What it must not do, each asserted below: change a gate that has not opted in, hide a ratio above
- * the ceiling or under the floor, or turn a phase that cannot reach the floor into a pass.
+ * A gate that has not opted in sizes itself only when one pass is under the floor, where it used to
+ * skip. What it must not do, each asserted below: change a gate whose one pass clears the floor,
+ * hide a ratio above the ceiling or under the floor, or turn a phase that cannot reach the floor
+ * into a pass.
  *
  * Every duration is arithmetic: see `_clock.ts`.
  */
@@ -79,28 +81,40 @@ function warmThenFree<T>(clock: FakeClock, warmCalls: number): (input: T) => num
 }
 
 describe("self-sizing: the tiny fixture the gate used to skip", () => {
-  it("is skipped `phase-too-short` without self-sizing: the defect, unchanged by default", () => {
+  it("is sized without self-sizing too, at the default target, rather than skipped", () => {
     const clock = installFakeClock();
     const lines: string[] = [];
     const report = scalingGate(tiny(clock, 0.5, 2, lines));
 
-    expect(report.count.status).toBe("skipped");
-    expect(report.size.status).toBe("skipped");
-    if (report.count.status !== "skipped") return;
-    expect(report.count.skipReason).toBe("phase-too-short");
-    // One pass per rep, as before: a gate that has not opted in measures exactly what it did.
-    expect(report.count.base?.passes).toBe(1);
-    expect(report.count.base?.min).toBe(0.5);
-    // And its diagnostic says nothing about self-sizing.
-    expect(lines.join("\n")).not.toContain("self-sized");
-    expect(lines.join("\n")).not.toContain("passes per rep");
-    expect(report.count.diagnostic).toContain(
-      "under MIN_PHASE_MS 4 ms, so the ceiling would be extrapolation. This fixture",
-    );
-    // Every line after the headline is an indented detail: nothing empty was pushed in.
-    for (const line of report.count.diagnostic.split("\n").slice(1)) {
-      expect(line.startsWith("  ")).toBe(true);
+    expect(report.count.status).toBe("measured");
+    expect(report.size.status).toBe("measured");
+    if (report.count.status !== "measured" || report.size.status !== "measured") return;
+    // One pass a rep read 0.5 ms, under the floor, so the gate chose 40 passes for 20 ms.
+    for (const axis of [report.count, report.size]) {
+      expect(axis.base.passes).toBe(40);
+      expect(axis.scaled.passes).toBe(40);
+      expect(axis.base.min).toBe(20);
+      expect(axis.ratio).toBe(4);
+      expect(axis.diagnostic).toContain(
+        "\n  self-sized: 40 passes per rep (one pass was under MIN_PHASE_MS 4 ms, so the gate sized " +
+          "itself to the default target 20 ms; the scaled phase runs the same count, so the ratio " +
+          "is unchanged)\n",
+      );
+      // Every line after the headline is an indented detail: nothing empty was pushed in.
+      for (const line of axis.diagnostic.split("\n").slice(1)) {
+        expect(line.startsWith("  ")).toBe(true);
+      }
     }
+    expect(lines).toEqual([]);
+  });
+
+  it("runs one pass a rep without self-sizing when that pass already clears the floor", () => {
+    const clock = installFakeClock();
+    const report = scalingGate(tiny(clock, 4, 16, []));
+    if (report.size.status !== "measured") throw new Error("expected a measured axis");
+    expect(report.size.base.passes).toBe(1);
+    expect(report.size.diagnostic).not.toContain("self-sized");
+    expect(report.size.diagnostic).not.toContain("passes per rep");
   });
 
   it("is measured with self-sizing, at the default target, with the ratio unchanged", () => {
@@ -174,7 +188,9 @@ describe("self-sizing: the tiny fixture the gate used to skip", () => {
   it("explicit `selfSize: false` is the default", () => {
     const clock = installFakeClock();
     const report = scalingGate(tiny(clock, 0.5, 2, [], false));
-    expect(report.size.status).toBe("skipped");
+    if (report.size.status !== "measured") throw new Error("expected a measured axis");
+    expect(report.size.base.passes).toBe(40);
+    expect(report.size.diagnostic).toContain("so the gate sized itself to the default target");
   });
 });
 
@@ -227,6 +243,9 @@ describe("self-sizing keeps the ceiling, the floor and the fail-safe", () => {
     const emitted = lines.join("\n");
     expect(emitted).toContain("A skip is NOT a pass");
     expect(emitted).toContain(`even at ${String(MAX_PHASE_PASSES)} passes per rep`);
+    // Asked for, so the line names the caller's target, not the fallback.
+    expect(emitted).toContain("passes per rep (target 20 ms on the base phase;");
+    expect(emitted).not.toContain("one pass was under");
   });
 });
 
@@ -361,19 +380,19 @@ describe("self-sizing in the self-check", () => {
   const regressed = (clock: FakeClock, ratio: number) =>
     costingParse(clock, (input: Sized) => (input.size === 10 ? 2 : 2 * ratio));
 
-  it("without self-sizing, fails the precondition on the tiny clean phase", () => {
+  it("without self-sizing, sizes the tiny clean phase the way the gate would", () => {
     const clock = installFakeClock();
-    let thrown: Error | undefined;
-    try {
-      assertScalingGateFires(sized(clock), {
-        regressedParse: regressed(clock, 12),
-        equals: () => true,
-      });
-    } catch (error) {
-      thrown = error as Error;
-    }
-    expect(thrown?.message).toContain("CLEAN base phase measured 1 ms, under");
-    expect(thrown?.message).not.toContain("passes per rep");
+    const report = assertScalingGateFires(sized(clock), {
+      regressedParse: regressed(clock, 12),
+      equals: () => true,
+    });
+    expect(report.cleanPasses).toEqual({ count: 20, size: 10 });
+    expect(report.cleanBaseMinMs).toEqual({ count: 20, size: 20 });
+    // The regressed base phase is 4 ms at one pass, so it is not sized.
+    expect(report.passes).toBe(1);
+    expect(report.diagnostic).toContain(
+      "\n  clean self-sized: 20 (count) / 10 (size) passes per rep",
+    );
   });
 
   it("without self-sizing, passes as before: one pass a rep and no sizing in the diagnostic", () => {
@@ -390,19 +409,32 @@ describe("self-sizing in the self-check", () => {
     expect(report.diagnostic).not.toContain("passes per rep");
   });
 
-  it("without self-sizing, a regressed phase under the floor names no count of passes", () => {
+  it("without self-sizing, sizes a regressed phase under the floor", () => {
+    const clock = installFakeClock();
+    const report = assertScalingGateFires(sized(clock, undefined, 0.4), {
+      // 1 ms a regressed input, 2 ms the size axis's base phase: under the floor at one pass.
+      regressedParse: costingParse(clock, (input: Sized) => (input.size === 10 ? 1 : 12)),
+      equals: () => true,
+    });
+    expect(report.passes).toBe(10);
+    expect(report.samples.base[0]).toBe(20);
+    expect(report.signal).toBe(12);
+    expect(report.diagnostic).toContain("\n  self-sized: 10 passes per rep (one pass was under");
+  });
+
+  it("without self-sizing, still fails when the regressed phase cannot reach the floor", () => {
     const clock = installFakeClock();
     let thrown: Error | undefined;
     try {
       assertScalingGateFires(sized(clock, undefined, 0.4), {
-        // 1 ms a regressed input, 2 ms the size axis's base phase: under the floor.
-        regressedParse: costingParse(clock, (input: Sized) => (input.size === 10 ? 1 : 12)),
+        regressedParse: warmThenFree(clock, 2 + WARMUP_CALLS),
         equals: () => true,
       });
     } catch (error) {
       thrown = error as Error;
     }
-    expect(thrown?.message).toContain("regressed base phase measured 2 ms, under");
+    expect(thrown?.message).toContain("regressed base phase measured 0 ms");
+    expect(thrown?.message).toContain(`even at ${String(MAX_PHASE_PASSES)} passes per rep`);
   });
 
   it("with self-sizing, sizes the clean and the regressed phases and reports both counts", () => {
