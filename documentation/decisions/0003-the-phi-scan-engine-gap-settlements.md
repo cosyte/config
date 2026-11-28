@@ -112,7 +112,10 @@ Every refusal exits at the refuse code and names the link's own path, never its 
 are stated rather than left to be found. The repository root and its ancestors are not checked,
 because they are where a caller keeps the repository (a temp directory reached through a link is
 common) and an absolute spelling of a file inside passes through all of them; a prefix elsewhere
-outside the repository, such as `../sibling`, is checked. And the check and the read are two
+outside the repository, such as `../sibling`, is checked. The command-line form takes the repository root from `process.cwd()`, which
+has its links resolved, so there an absolute path spelled through a linked parent directory does not
+match that root and is refused rather than read (it fails closed); a relative path or `--staged`
+still scans. And the check and the read are two
 lookups, so a link swapped in between them is still followed; nothing here closes that window.
 
 The engine's own suite (`packages/script-utils/test/phi-scan-links.test.ts`) pins each spelling,
