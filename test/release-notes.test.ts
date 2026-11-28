@@ -220,6 +220,163 @@ describe("release-notes: refusing a release that cannot say what it shipped", ()
   });
 });
 
+/**
+ * Run `prepare` with a GitHub step output file, and read back what it wrote there.
+ *
+ * @param repo The repository root.
+ * @returns The exit code, the combined output, and the step outputs.
+ */
+function runPrepareWithOutputs(repo: string): { code: number; output: string; outputs: string } {
+  const outputsFile = join(repo, "github-output");
+  writeFileSync(outputsFile, "", "utf8");
+  let code = 0;
+  let output = "";
+  try {
+    output = execFileSync("node", [NOTES, "prepare", "--repo", repo, "--out", join(repo, "out")], {
+      encoding: "utf8",
+      stdio: ["ignore", "pipe", "pipe"],
+      env: { ...process.env, GITHUB_OUTPUT: outputsFile },
+    });
+  } catch (error) {
+    const err = error as { status?: number; stdout?: string; stderr?: string };
+    code = err.status ?? -1;
+    output = `${err.stdout ?? ""}${err.stderr ?? ""}`;
+  }
+  return { code, output, outputs: readFileSync(outputsFile, "utf8") };
+}
+
+/** A changeset bumping the other package. */
+const ESLINT_CHANGESET = `---
+"@cosyte/eslint-config": patch
+---
+
+Drop a rule that flagged every generated barrel file.
+`;
+
+/**
+ * Revert HEAD the way `git revert` does: a new commit restoring HEAD^'s tree.
+ *
+ * @param repo The repository root.
+ */
+function revertHead(repo: string): void {
+  git(repo, ["revert", "--no-edit", "HEAD"]);
+}
+
+describe("release-notes: a revert of a version commit that never published", () => {
+  // The recovery for a release run refused inside its version commit, before any tag or publish:
+  // revert the version commit, fix the cause, and let a fresh Version PR open. The revert moves the
+  // versions back down and restores the changesets, and the gate must let it through. The tags stand
+  // in for npm: every published version carries `<name>@<version>`.
+
+  it("ACCEPTS a revert back to the latest tagged versions that restores the changesets", () => {
+    const repo = repoWith({ "target.md": TSCONFIG_CHANGESET, "lint.md": ESLINT_CHANGESET });
+    git(repo, ["tag", "@cosyte/tsconfig@0.0.1"]);
+    git(repo, ["tag", "@cosyte/eslint-config@0.0.1"]);
+    versionCommit(repo, { tsconfig: "0.0.2", "eslint-config": "0.0.2" }, ["target.md", "lint.md"]);
+    revertHead(repo);
+
+    const { code, output, outputs } = runPrepareWithOutputs(repo);
+
+    expect(code).toBe(0);
+    expect(output).toContain("No release pending");
+    expect(output).toContain("reverts an unpublished version commit");
+    expect(outputs).toContain("is-release=false\n");
+  });
+
+  it("REFUSES a version that moves up while changesets are restored", () => {
+    // Up to a version that is the latest tag, so only the direction of the move refuses it.
+    const repo = repoWith({});
+    git(repo, ["tag", "@cosyte/tsconfig@0.0.1"]);
+    git(repo, ["tag", "@cosyte/tsconfig@0.0.2"]);
+    writePackage(repo, "tsconfig", "0.0.2");
+    writeFileSync(join(repo, ".changeset", "target.md"), TSCONFIG_CHANGESET, "utf8");
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "--quiet", "-m", "up"]);
+
+    const { code, output } = runNotes(["prepare", "--repo", repo, "--out", join(repo, "out")]);
+
+    expect(code).toBe(1);
+    expect(output).toContain("consumed no changesets");
+  });
+
+  it("REFUSES a move down below the latest tagged version", () => {
+    // 0.0.2 shipped. Going from an unpublished 0.0.3 back to 0.0.1 would release 0.0.2 again.
+    const repo = repoWith({ "target.md": TSCONFIG_CHANGESET });
+    git(repo, ["tag", "@cosyte/tsconfig@0.0.1"]);
+    writePackage(repo, "tsconfig", "0.0.2");
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "--quiet", "-m", "0.0.2"]);
+    git(repo, ["tag", "@cosyte/tsconfig@0.0.2"]);
+    writePackage(repo, "tsconfig", "0.0.1");
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "--quiet", "-m", "back to 0.0.1"]);
+    versionCommit(repo, { tsconfig: "0.0.3" }, ["target.md"]);
+    writePackage(repo, "tsconfig", "0.0.1");
+    writeFileSync(join(repo, ".changeset", "target.md"), TSCONFIG_CHANGESET, "utf8");
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "--quiet", "-m", "down too far"]);
+
+    const { code, output } = runNotes(["prepare", "--repo", repo, "--out", join(repo, "out")]);
+
+    expect(code).toBe(1);
+    expect(output).toContain("consumed no changesets");
+  });
+
+  it("REFUSES a revert of a version that was published", () => {
+    // The version moved away from carries its tag, so it shipped and must never move backwards.
+    const repo = repoWith({ "target.md": TSCONFIG_CHANGESET });
+    git(repo, ["tag", "@cosyte/tsconfig@0.0.1"]);
+    versionCommit(repo, { tsconfig: "0.0.2" }, ["target.md"]);
+    git(repo, ["tag", "@cosyte/tsconfig@0.0.2"]);
+    revertHead(repo);
+
+    const { code, output } = runNotes(["prepare", "--repo", repo, "--out", join(repo, "out")]);
+
+    expect(code).toBe(1);
+    expect(output).toContain("consumed no changesets");
+  });
+
+  it("REFUSES a move down to a version that was never published", () => {
+    const repo = repoWith({ "target.md": TSCONFIG_CHANGESET });
+    versionCommit(repo, { tsconfig: "0.0.2" }, ["target.md"]);
+    revertHead(repo);
+
+    const { code, output } = runNotes(["prepare", "--repo", repo, "--out", join(repo, "out")]);
+
+    expect(code).toBe(1);
+    expect(output).toContain("consumed no changesets");
+  });
+
+  it("REFUSES a mix of one version moving down and another moving up", () => {
+    const repo = repoWith({ "target.md": TSCONFIG_CHANGESET });
+    git(repo, ["tag", "@cosyte/tsconfig@0.0.1"]);
+    git(repo, ["tag", "@cosyte/eslint-config@0.0.1"]);
+    versionCommit(repo, { tsconfig: "0.0.2" }, ["target.md"]);
+    writePackage(repo, "tsconfig", "0.0.1");
+    writePackage(repo, "eslint-config", "0.0.2");
+    writeFileSync(join(repo, ".changeset", "target.md"), TSCONFIG_CHANGESET, "utf8");
+    git(repo, ["add", "-A"]);
+    git(repo, ["commit", "--quiet", "-m", "mix"]);
+
+    const { code, output } = runNotes(["prepare", "--repo", repo, "--out", join(repo, "out")]);
+
+    expect(code).toBe(1);
+    expect(output).toContain("consumed no changesets");
+  });
+
+  it("REFUSES a move down to the latest tag that restores no changeset", () => {
+    const repo = repoWith({});
+    git(repo, ["tag", "@cosyte/tsconfig@0.0.1"]);
+    versionCommit(repo, { tsconfig: "0.0.2" }, []);
+    revertHead(repo);
+
+    const { code, output } = runNotes(["prepare", "--repo", repo, "--out", join(repo, "out")]);
+
+    expect(code).toBe(1);
+    expect(output).toContain("consumed no changesets");
+  });
+});
+
 describe("release-notes: assert refuses on the finished bytes", () => {
   /**
    * Write a candidate body and assert it through the shipped CLI.

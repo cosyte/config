@@ -206,12 +206,78 @@ export function parseChangeset(contents) {
 }
 
 /**
+ * Parse a plain `X.Y.Z` version into numbers. Anything else, a prerelease included, is `null`.
+ *
+ * @param {string} version A version string.
+ * @returns {number[] | null} The three parts, or `null`.
+ */
+export function parseVersion(version) {
+  const match = /^(\d+)\.(\d+)\.(\d+)$/.exec(version);
+  if (match === null) return null;
+  return [Number(match[1]), Number(match[2]), Number(match[3])];
+}
+
+/**
+ * Compare two parsed versions.
+ *
+ * @param {number[]} a A parsed version.
+ * @param {number[]} b A parsed version.
+ * @returns {number} Negative when `a` is lower, positive when higher, 0 when equal.
+ */
+function compareParsed(a, b) {
+  for (let i = 0; i < 3; i += 1) {
+    if (a[i] !== b[i]) return a[i] - b[i];
+  }
+  return 0;
+}
+
+/**
+ * Whether one package's move is a revert of an unpublished version: it moves DOWN, to exactly the
+ * highest version of that package that carries a `<name>@<version>` tag.
+ *
+ * The tags stand in for the registry. Every version on npm gets its tag in the publish job
+ * (`scripts/release-tags.mjs` reds the run otherwise), and this gate runs offline before install,
+ * so the tags are the record of what shipped that it can read. The version moved away from is then
+ * above every tag, so it never shipped, and the version moved to is the one that did.
+ *
+ * Every doubt answers no, which keeps the refusal: a version that is not plain `X.Y.Z` (on either
+ * side or in any tag of the package), git failing to list tags, or no tag at all.
+ *
+ * @param {string} repo Repository root.
+ * @param {{ name: string, version: string, from: string }} move One moved package.
+ * @returns {boolean} True only for a move down to the latest tagged version.
+ */
+function isRevertedToLatestTag(repo, move) {
+  const to = parseVersion(move.version);
+  const from = parseVersion(move.from);
+  if (to === null || from === null) return false;
+  if (compareParsed(to, from) >= 0) return false;
+  const listing = gitOrNull(repo, ["tag", "--list", `${move.name}@*`]);
+  if (listing === null) return false;
+  let latest = null;
+  for (const tag of listing.split("\n").filter(Boolean)) {
+    const tagged = parseVersion(tag.slice(move.name.length + 1));
+    if (tagged === null) return false;
+    if (latest === null || compareParsed(tagged, latest) > 0) latest = tagged;
+  }
+  return latest !== null && compareParsed(to, latest) === 0;
+}
+
+/**
  * Decide whether HEAD is a version commit, and if so what it bumped and what it consumed.
  *
  * The classifier is deliberately a property of the DIFF rather than of tags or the network. A version
  * commit is the commit that moves at least one publishable package's version, and Changesets' version
  * step is the only thing in this repo that does so. The changesets it consumed are exactly those
  * present at the parent and absent at HEAD, which is the same deletion.
+ *
+ * A REVERT OF A VERSION COMMIT THAT NEVER PUBLISHED moves versions too, so it is named here. When a
+ * release run refuses a version commit before anything is tagged or published, the recovery is to
+ * revert that commit, fix the cause on main, and let a fresh Version PR open. The revert moves every
+ * version it touches DOWN and brings the consumed changesets back. It is reported as no release
+ * pending only when all of these hold: it consumed no changeset, it restored at least one, and every
+ * moved package went down to exactly its highest tagged version. Any other move, a mix included,
+ * still classifies as a version commit and meets the refusals in `prepare`.
  *
  * ON BEING WRONG. If this says "not a release" when it is one, `release.yml` does NOT withhold the
  * publish on that answer, and the post-publish step keys off `changesets/action`'s own
@@ -240,7 +306,7 @@ export function classify(repo) {
     const previous = before.get(name);
     if (previous === undefined) continue;
     if (previous.version !== current.version)
-      bumped.push({ name, version: current.version, dir: current.dir });
+      bumped.push({ name, version: current.version, from: previous.version, dir: current.dir });
   }
 
   if (bumped.length === 0) {
@@ -256,6 +322,27 @@ export function classify(repo) {
   const atParent = new Set(changesetsAt(repo, "HEAD^"));
   const atHead = new Set(changesetsAt(repo, "HEAD"));
   const consumed = [...atParent].filter((path) => !atHead.has(path)).sort();
+  const restored = [...atHead].filter((path) => !atParent.has(path)).sort();
+
+  if (
+    consumed.length === 0 &&
+    restored.length > 0 &&
+    bumped.every((b) => isRevertedToLatestTag(repo, b))
+  ) {
+    return {
+      isRelease: false,
+      reason:
+        `this commit reverts an unpublished version commit: ${bumped.length} package version(s) ` +
+        `moved back to the latest tagged version (` +
+        bumped
+          .map((b) => `${b.name} ${b.from} to ${b.version}`)
+          .sort()
+          .join(", ") +
+        `) and ${restored.length} changeset(s) were restored, so they will be released again`,
+      bumped: [],
+      consumed: [],
+    };
+  }
 
   return {
     isRelease: true,
