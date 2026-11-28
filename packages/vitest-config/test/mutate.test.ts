@@ -678,6 +678,28 @@ describe("planChangedLines", () => {
     });
   });
 
+  it("counts a mutant as reaching past the changed lines only when its span holds one", () => {
+    const cwd = join(root, "plan");
+    const a = join(cwd, "src/a.ts");
+    // Lines from 1: the mutant over lines 5 to 7, and the changed lines around it.
+    const across = (lines: number[]) =>
+      planChangedLines({
+        cwd,
+        files: ["src/a.ts"],
+        linesOf: () => new Set(lines),
+        mutants: [mutant(a, span(4, 0, 6, 0))],
+      }).notes[0];
+    const past =
+      "src/a.ts, changed lines 5, 9: 0 of 1 mutant(s), and 1 more that reach past the changed lines, not mutated";
+    expect(across([4])).toBe("src/a.ts, changed line 4: 0 of 1 mutant(s)");
+    expect(across([8])).toBe("src/a.ts, changed line 8: 0 of 1 mutant(s)");
+    expect(across([5, 9])).toBe(past);
+    expect(across([7])).toBe(
+      "src/a.ts, changed line 7: 0 of 1 mutant(s), and 1 more that reach past the changed lines, not mutated",
+    );
+    expect(across([5, 6, 7])).toBe("src/a.ts, changed lines 5-7: 1 of 1 mutant(s)");
+  });
+
   it("mutates a file whole when its path holds a character a glob reads", () => {
     const cwd = join(root, "plan");
     const odd = join(cwd, "src/[id].ts");
