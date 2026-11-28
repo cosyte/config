@@ -92,6 +92,7 @@ export declare function loadChangeReader(
 /** A mutant as Stryker's instrumenter finds it; only the fields a run reads are declared. */
 export interface FoundMutant {
   fileName: string;
+  location: MutantSpan;
   mutatorName?: string;
   status?: string;
 }
@@ -109,6 +110,30 @@ export type MutantFinder = (
 export declare function loadMutantFinder(
   resolveCore?: (specifier: string) => string,
 ): Promise<MutantFinder>;
+
+/** A mutant's location as Stryker's instrumenter gives it: lines and columns from 0. */
+export interface MutantSpan {
+  start: { line: number; column: number };
+  end: { line: number; column: number };
+}
+
+/** The changed lines (from 1) as runs of consecutive lines, in order: `[3, 5]` for 3, 4 and 5. */
+export declare function lineRuns(lines: ReadonlySet<number>): [number, number][];
+
+/** Changed lines as runs, `3-5, 9`; empty for no line. */
+export declare function describeLines(lines: ReadonlySet<number>): string;
+
+/**
+ * Plan a changed run over the changed lines of each file: one mutation range per run of changed
+ * lines (`file:3-5`), how many mutants lie wholly inside them of how many in the files, and a note
+ * per file that also counts the mutants reaching past its changed lines.
+ */
+export declare function planChangedLines(input: {
+  cwd: string;
+  files: readonly string[];
+  linesOf: (file: string) => ReadonlySet<number>;
+  mutants: readonly { fileName: string; location: MutantSpan }[];
+}): { mutate: string[]; generated: number; total: number; notes: string[] };
 
 /** Start StrykerJS with these options and wait for it to finish. */
 export declare function runStryker(options: Record<string, unknown>): Promise<void>;
@@ -135,7 +160,10 @@ export declare function runMutate(opts: {
   out: (text: string) => void;
   err: (text: string) => void;
   changes?: ChangeReader;
-  /** Finds the mutants in the changed files; a changed run with none starts no Stryker run. */
+  /**
+   * Finds the mutants in the changed files; a changed run with none wholly on changed lines starts
+   * no Stryker run.
+   */
   findMutants?: MutantFinder;
   stryker?: (options: Record<string, unknown>) => Promise<void>;
 }): Promise<number>;

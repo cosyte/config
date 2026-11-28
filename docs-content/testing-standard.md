@@ -193,8 +193,8 @@ exactly one shard, and writes `reports/mutation/shard-<k>-of-<n>.json`, never `m
 shards' reports are merged into `mutation.json` before the ratchet reads it. With
 `COSYTE_MUTATE_INCREMENTAL_FILE` set, StrykerJS keeps its incremental results in that file, so a
 later run retests only what changed. A malformed shard exits 2; with neither variable set, a full
-run is unchanged. `cosyte-mutate changed --base <ref>` mutates only the source
-files a change touched, whole, and writes `reports/mutation/changed.json`, a separate file so a
+run is unchanged. `cosyte-mutate changed --base <ref>` mutates only the changed
+lines of the source files a change touched (the mutants wholly inside a run of changed lines), and writes `reports/mutation/changed.json`, a separate file so a
 run over a few files is never read as the package's score. A change with no changed source file
 starts no run: it writes an empty report, so the ratchet can tell "ran, nothing to mutate" from
 "never ran", and exits 0.
@@ -395,9 +395,10 @@ change that clears it.
   failing, though every change's own mutants are still judged.
 - A pull request's own code is held to 100 from the day a repository adopts this, whatever its
   floor says, and every exception is on the page for review.
-- A pull request that changes a large file waits for that file to be mutated whole. On the PHI
-  engine that is minutes, not seconds; mutating only the changed lines would be faster and is the
-  first thing to revisit if the 15-minute budget is at risk.
+- A pull request's mutation run covers only the mutants wholly on its changed lines. A mutant
+  that reaches past them, such as the body of a function around an edited statement, is counted
+  in the run's output and not mutated. Mutating each changed file whole had run past the job's
+  60-minute timeout on a wide change to a large library.
 - A full mutation score is not exactly repeatable (section 4 measured 0.36 points between two
   runs of unchanged code), and the ratchet compares it exactly. If the weekly run turns out to fail
   on noise, the fix is a tolerance on the mutation comparison only, decided by the owner, not a
