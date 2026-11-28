@@ -568,6 +568,10 @@ describe("loadMutantFinder", () => {
     expect(ignored(all)).toEqual([]);
     expect(ignored(some)).toEqual(["BlockStatement"]);
     expect(await find([{ name, content: TYPES_ONLY }])).toEqual([]);
+    // A directive naming no mutator makes the instrumenter warn, which the finder keeps quiet.
+    const odd =
+      "// Stryker disable next-line NoSuchMutator: an invented name\nexport const a = 1 + 2;\n";
+    expect((await find([{ name, content: odd }])).length).toBeGreaterThan(0);
     // The config's parser plugins replace Stryker's: with none, JSX in a .js file does not parse.
     const jsx = { name: join(root, "a.js"), content: "export const a = () => <b>{1 + 2}</b>;\n" };
     expect((await find([jsx])).length).toBeGreaterThan(0);
