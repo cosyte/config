@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.16
+
+### Patch Changes
+
+- 7bfe66e: The package catalog now carries `@cosyte/ncpdp`'s current description, as its latest release on npm states it.
+- 7bfe66e: The package catalog now carries `@cosyte/x12`'s current description, as its latest release on npm states it.
+- 2c29a9e: The PHI scan (`runPhiScan`, `cosyte-phi-scan`) now refuses at the refuse code a named path, or a scan root, that is or passes through a symbolic link at any component, where it used to read through the link: a link to a clean file reported clean, and a link out of the repository read the file outside it.
+
+  The check is made on the spelling as given, before the path is normalized, so `src/link.ts/`, `src/link.ts/.`, `nope/../src/link.ts`, a link to a directory, a file named through one, and a dangling link (which used to be reported as missing) all refuse the same way. The refusal names the path and the link, and never reads or prints what the link points at. The repository root and its ancestors are not checked, so a repository kept under a linked directory scans as before. The command line takes the repository root from the working directory, which the operating system reports with links resolved, so there an absolute path spelled through a linked parent directory is now refused rather than read; a relative path or `--staged` still scans. A link the walk meets inside a root, and a link in the git index or staged for a commit, were already refused and still are.
+
+- 7bfe66e: Add `cosyte-api-surface`, a bin that records a package's public export surface from its built declarations under `release/` and fails a build that no longer matches it, for every entry point its `exports` name (`--entry <name>`, or `--all`), with exit 0 for a match, 1 for drift, and 2 when it could not read its input.
+
+  The record layout is the same byte for byte as the one a per-library `scripts/api-surface.ts` wrote, and the check does not compare `$comment`, so an existing record checks clean as it stands. The bin loads the `typescript` the package installs, and the `@cosyte/script-utils/api-surface` subpath exports `runApiSurface(options)` and `entryPoints(manifest)`.
+
+  What a caller must change: to switch from a local `scripts/api-surface.ts`, set the `api-surface` script in `package.json` to `cosyte-api-surface`, keep `typescript` in `devDependencies`, and delete the script. A test that ran the script runs the bin instead (`bin/cosyte-api-surface.js` in this package, with the same `--entry`, `--declarations`, `--inventory`, and `--write` flags), and a test or document that names the old command (`tsx scripts/api-surface.ts`) names `cosyte-api-surface`. A refusal now reads `REFUSED: api-surface: ...`. The records need no regeneration; the next `--write` changes only their `$comment`.
+
 ## 0.1.15
 
 ### Patch Changes
