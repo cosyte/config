@@ -266,7 +266,8 @@ export interface PhiScanConfig {
    * by this parameter at all.
    *
    * ALL THREE KINDS HAVE ONE SETTLED OUTCOME. A REGULAR FILE is scanned as one target. A SYMBOLIC
-   * LINK is refused rather than followed, and so is anything that is neither a file nor a directory.
+   * LINK is refused rather than followed, at the root or at any component of its path, and so is
+   * anything that is neither a file nor a directory.
    * A DIRECTORY THAT CANNOT BE ENUMERATED is refused at the caller's `refuse` code, naming the path
    * and the errno; it used to escape `readdirSync` uncaught and take node's own exit 1, the code
    * this contract reserves for HITS FOUND. A MISSING root is skipped by the WALK, which is unchanged

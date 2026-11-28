@@ -1146,6 +1146,14 @@ class PhiScan {
     /** @type {string[]} */
     const rootDirs = [];
     for (const root of this.cfg.scanRoots) {
+      // A LINK ANYWHERE ON A ROOT'S PATH IS REFUSED, NOT ONLY A ROOT THAT IS ONE. `lstat` below asks
+      // about the last component alone, so a root `corpus/inner` under a linked `corpus` used to be
+      // walked on the far side of the link. The refusal names the link, never what it points at.
+      const linked = linkOnPath(this.cfg.repoRoot, root);
+      if (linked !== null) {
+        unscannable.push({ path: linked, kind: "a symbolic link" });
+        continue;
+      }
       const abs = root === "." ? this.cfg.repoRoot : join(this.cfg.repoRoot, ...root.split("/"));
       const stats = lstatOrNull(abs);
       if (stats === null) continue; // A missing root, skipped. See the docblock above.
@@ -1410,6 +1418,20 @@ class PhiScan {
    */
   buildTargetsForPaths(paths) {
     return paths.map((p) => {
+      // A NAMED PATH THAT IS, OR PASSES THROUGH, A SYMBOLIC LINK IS REFUSED, AND IT IS CHECKED ON
+      // THE SPELLING AS GIVEN. `resolve` below is lexical, so `nope/../src/x`, `src/x/` and
+      // `src/x/.` all come out as `src/x`, and `existsSync`, `statSync` and `readFileSync` then
+      // follow a link there: a link to a clean file reported clean, and a link out of the
+      // repository read a file outside it. This runs first, so a dangling link is refused as a link
+      // rather than reported missing. See `linkOnPath`.
+      const linked = linkOnPath(this.cfg.repoRoot, p);
+      if (linked !== null) {
+        throw new InvocationError(
+          `refusing the scan: ${p} is or passes through a symbolic link (${linked}). The scan ` +
+            `never reads through a link: what is on the other side is not this path's content, ` +
+            `and it may be outside the repository. Name a regular file, or replace the link with one.`,
+        );
+      }
       const abs = isAbsolute(p) ? p : resolve(this.cfg.repoRoot, p);
       if (!existsSync(abs)) throw new InvocationError(`File not found: ${p}`);
       if (!statSync(abs).isFile()) throw new InvocationError(`Not a regular file: ${p}`);
@@ -2378,6 +2400,42 @@ function lstatOrNull(path) {
   } catch {
     return null;
   }
+}
+
+/** What a path spelling is split on to list its prefixes. Windows takes either slash. */
+// Stryker disable next-line ConditionalExpression,Regex: the backslash branch runs only where the platform separator is one, and this suite runs on Linux, where a backslash is part of a file name.
+const PATH_SEPARATORS = sep === "/" ? "/" : /[\\/]/;
+
+/**
+ * The first prefix of `spelling` that is a symbolic link, as a repo-relative path, or `null`.
+ *
+ * EVERY PREFIX OF THE SPELLING AS GIVEN IS ASKED, NOT ONLY THE COMPONENTS OF ITS LEXICAL RESULT.
+ * `linkdir/../src/x` resolves lexically to `src/x`, but the operating system walks `linkdir` to get
+ * there, so the spelling passes through a link even though its result does not name one. Asking
+ * each prefix covers both: the result's own components are prefixes too.
+ *
+ * THE REPOSITORY ROOT AND ITS ANCESTORS ARE NOT ASKED. They are where the caller keeps the
+ * repository (a temp directory reached through a link is common), not part of the corpus, and an
+ * absolute spelling of a file inside the repository passes through all of them. A prefix elsewhere
+ * outside the repository, such as `../sibling`, is asked.
+ *
+ * `lstat`, so a link is seen as a link and never followed, and a missing prefix is not one. Only
+ * the link's own path is returned: its target is text off the filesystem this engine cannot vouch
+ * for, and is never read or printed.
+ *
+ * @param {string} repoRoot
+ * @param {string} spelling A path as a caller wrote it, relative to `repoRoot` or absolute.
+ * @returns {string | null}
+ */
+function linkOnPath(repoRoot, spelling) {
+  const parts = spelling.split(PATH_SEPARATORS);
+  for (let end = 1; end <= parts.length; end += 1) {
+    const abs = resolve(repoRoot, parts.slice(0, end).join("/"));
+    const rel = relative(repoRoot, abs);
+    if (rel.split(sep).every((s) => s === ".." || s === "")) continue;
+    if (lstatOrNull(abs)?.isSymbolicLink()) return rel.split(sep).join("/");
+  }
+  return null;
 }
 
 /**

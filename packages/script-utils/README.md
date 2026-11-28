@@ -803,7 +803,8 @@ index, but what git carries cannot vouch for a directory on disk. A root that is
 or whose every file your read filter drops used to leave the sweep quietly narrower than its own
 configuration said, and one productive root made the whole run look productive. If you narrow
 `scanRoots`, this is the tier that tells you what the narrowing stopped reading. A root naming a
-regular file is scanned as one target; one naming a symbolic link is refused rather than followed;
+regular file is scanned as one target; one that is, or passes through, a symbolic link is refused
+rather than followed;
 one naming a directory that cannot be listed is refused, naming the path.
 
 **`scanRoots` bounds the WALK, not the index.** `all` mode reads the bytes git carries at every
