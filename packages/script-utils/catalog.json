@@ -79,7 +79,7 @@
     {
       "name": "@cosyte/ncpdp",
       "slug": "ncpdp",
-      "description": "NCPDP parser, serializer, and builder for Node.js and TypeScript: SCRIPT ePrescribing and Telecom pharmacy claims, lenient on parse, spec-clean on emit.",
+      "description": "NCPDP parser, serializer, and builder for Node.js and TypeScript: SCRIPT ePrescribing and Telecom pharmacy claims, lenient on parse, with builders that write spec-clean messages.",
       "line": "0.1",
       "engines": {
         "node": ">=22.0.0"
