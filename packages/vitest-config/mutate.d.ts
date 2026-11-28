@@ -92,6 +92,7 @@ export declare function loadChangeReader(
 /** A mutant as Stryker's instrumenter finds it; only the fields a run reads are declared. */
 export interface FoundMutant {
   fileName: string;
+  location: MutantSpan;
   mutatorName?: string;
   status?: string;
 }
@@ -109,6 +110,35 @@ export type MutantFinder = (
 export declare function loadMutantFinder(
   resolveCore?: (specifier: string) => string,
 ): Promise<MutantFinder>;
+
+/** A mutant's location as Stryker's instrumenter gives it: lines and columns from 0. */
+export interface MutantSpan {
+  start: { line: number; column: number };
+  end: { line: number; column: number };
+}
+
+/**
+ * The mutation ranges that cover the mutants touching a change: the spans of the mutants whose
+ * first to last line holds a changed line (from 1), each span inside another left out, in file order.
+ */
+export declare function rangesForLines(
+  spans: readonly MutantSpan[],
+  lines: ReadonlySet<number>,
+): MutantSpan[];
+
+/** A mutation range as Stryker's `mutate` option reads one: `file:line:column-line:column`. */
+export declare function rangePattern(file: string, span: MutantSpan): string;
+
+/** Changed lines as runs, `3-5, 9`; empty for no line. */
+export declare function describeLines(lines: ReadonlySet<number>): string;
+
+/** Plan a changed run over the changed lines of each file. */
+export declare function planChangedLines(input: {
+  cwd: string;
+  files: readonly string[];
+  linesOf: (file: string) => ReadonlySet<number>;
+  mutants: readonly { fileName: string; location: MutantSpan }[];
+}): { mutate: string[]; generated: number; total: number; notes: string[] };
 
 /** Start StrykerJS with these options and wait for it to finish. */
 export declare function runStryker(options: Record<string, unknown>): Promise<void>;
@@ -135,7 +165,10 @@ export declare function runMutate(opts: {
   out: (text: string) => void;
   err: (text: string) => void;
   changes?: ChangeReader;
-  /** Finds the mutants in the changed files; a changed run with none starts no Stryker run. */
+  /**
+   * Finds the mutants in the changed files; a changed run with none on a changed line starts no
+   * Stryker run.
+   */
   findMutants?: MutantFinder;
   stryker?: (options: Record<string, unknown>) => Promise<void>;
 }): Promise<number>;

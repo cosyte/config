@@ -1,9 +1,9 @@
 // @cosyte/vitest-config/mutate
 //
 // THE TWO RUNS: `full` mutates everything the config names and writes the report the floor file's
-// mutation score is read from; `changed` mutates only the source files a change touched against a
-// base ref, and writes its report to a separate file, `changed.json` beside the full one, so a run
-// over a few files can never be read as the package's score.
+// mutation score is read from; `changed` mutates only the changed lines of the source files a change
+// touched against a base ref, and writes its report to a separate file, `changed.json` beside the
+// full one, so a run over a few files can never be read as the package's score.
 //
 // What a change touched is read from git by @cosyte/script-utils/changes, the same reading the
 // ratchet judges changed lines with, so the two cannot disagree about which files a pull request
@@ -18,17 +18,14 @@
 // Stryker's own instrumenter, the copy beside the installed @stryker-mutator/core; with none, it
 // writes the same empty report and exits 0. A file it cannot read or parse still exits 2.
 //
-// A SHARDED FULL RUN. A full run of a large library takes hours on one machine, so a CI workflow can
-// split it across parallel jobs. Each job sets COSYTE_MUTATE_SHARD=<k>/<n>: the run lists the files
-// the config names, keeps those whose FNV-1a hash of the path mod n is k - 1, mutates just those,
-// and writes shard-<k>-of-<n>.json beside the full report in place of it, for the workflow to merge.
-// The hash, not a position in a sorted list, decides a file's shard, so a file added elsewhere does
-// not move every other file to another shard. COSYTE_MUTATE_INCREMENTAL_FILE names the file where
-// Stryker keeps its incremental results, so a later run retests only what changed. A changed run
-// reads neither variable, and a full run with neither set runs exactly as it always has.
-//
-// Exit codes: 0 the run finished (the score is judged by cosyte-ratchet, not here); 2 it could not
-// run (bad arguments, no config, git could not answer, Stryker failed).
+// ONLY THE CHANGED LINES. A run over whole files tests every mutant in them, which on a wide change
+// to a large library took longer than the job's timeout, though a change is held to the mutants on
+// its changed lines. So a changed run hands Stryker one mutation range per run of
+// changed lines (`file:3-5`), read from the same zero-context diff the ratchet reads. Stryker mutates
+// what lies wholly inside a range, so a mutant that reaches past the changed lines (the body of a
+// function around an edited statement) is not mutated; the run counts those for each file. A file
+// whose path holds a character a glob reads specially is mutated whole, since Stryker refuses a range
+// on a glob. Lines only deleted, and a file only moved, leave no changed line, so they add no mutant.
 
 import { mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
@@ -64,10 +61,11 @@ const HELP = `cosyte-mutate: run StrykerJS with the shared config, over everythi
 
 full     mutates every file the config names and writes its JSON report where the config says
          (reports/mutation/mutation.json with @cosyte/vitest-config/stryker).
-changed  mutates only the source files changed against the merge base of <ref> and HEAD (with
-         edits not yet committed and untracked files), and writes changed.json beside the full
-         report. With no changed source file, or none that holds a mutant (a change to types
-         or comments only), it writes an empty report and exits 0.
+changed  mutates only the changed lines of the source files changed against the merge base of
+         <ref> and HEAD (with edits not yet committed and untracked files): each mutant that lies
+         wholly on changed lines. It writes changed.json beside the full
+         report. With no changed source file, or no mutant on a changed line (a change to types,
+         comments or deleted lines only), it writes an empty report and exits 0.
 --config the Stryker config file, default ${DEFAULT_CONFIG}, relative to the working directory.
 
 A full run reads two variables; with neither set it runs as above:
@@ -384,6 +382,90 @@ async function findChangedMutants({ cwd, files, mutator, find }) {
 }
 
 /**
+ * @typedef {{ start: { line: number, column: number }, end: { line: number, column: number } }} MutantSpan
+ *   A mutant's location as Stryker's instrumenter gives it: lines and columns from 0.
+ */
+
+/**
+ * The changed lines as runs of consecutive lines, in order: `[3, 5]` for lines 3, 4 and 5.
+ *
+ * @param {ReadonlySet<number>} lines Line numbers, from 1.
+ * @returns {[number, number][]} The first and last line of each run.
+ */
+export function lineRuns(lines) {
+  const runs = [];
+  for (const n of [...lines].sort((a, b) => a - b)) {
+    const last = runs[runs.length - 1];
+    if (last !== undefined && n === last[1] + 1) last[1] = n;
+    else runs.push([n, n]);
+  }
+  return runs;
+}
+
+/**
+ * Changed lines as a reader takes them in: runs of lines joined, `3-5, 9`.
+ *
+ * @param {ReadonlySet<number>} lines Line numbers, from 1.
+ * @returns {string} The runs, empty for no line.
+ */
+export function describeLines(lines) {
+  return lineRuns(lines)
+    .map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`))
+    .join(", ");
+}
+
+/**
+ * Plan a changed run over the changed lines of each file: one Stryker mutation range per run of
+ * changed lines (`file:3-5`), and a line for each file saying what it holds. Stryker mutates what
+ * lies wholly inside a range, so a mutant that spans a changed line and an unchanged one (a
+ * function's body around an edited statement) is not mutated; each file's line counts them.
+ *
+ * @param {object} input The inputs.
+ * @param {string} input.cwd The directory Stryker runs in.
+ * @param {readonly string[]} input.files The changed files to mutate, relative to `cwd`.
+ * @param {(file: string) => ReadonlySet<number>} input.linesOf A file's changed lines.
+ * @param {readonly { fileName: string, location: MutantSpan }[]} input.mutants The mutants found in
+ *   the files, each with its absolute file name.
+ * @returns {{ mutate: string[], generated: number, total: number, notes: string[] }} The `mutate`
+ *   patterns, how many mutants they hold of how many in the files, and one note per file.
+ */
+export function planChangedLines({ cwd, files, linesOf, mutants }) {
+  const plan = { mutate: [], generated: 0, total: 0, notes: [] };
+  for (const file of files) {
+    const name = resolve(cwd, file);
+    const spans = mutants.filter((m) => m.fileName === name).map((m) => m.location);
+    const lines = linesOf(file);
+    const where =
+      lines.size === 0
+        ? `${file}, no added or changed line`
+        : `${file}, changed ${lines.size === 1 ? "line" : "lines"} ${describeLines(lines)}`;
+    plan.total += spans.length;
+    if (!/^[\w./-]+$/.test(file)) {
+      plan.mutate.push(file);
+      plan.generated += spans.length;
+      plan.notes.push(
+        `${where}: all ${spans.length} mutant(s), the whole file, as its path holds a character a glob reads`,
+      );
+      continue;
+    }
+    const runs = lineRuns(lines);
+    // Spans count lines from 0; runs from 1.
+    const inside = ({ start, end }) =>
+      runs.some(([a, b]) => start.line + 1 >= a && end.line + 1 <= b);
+    const touches = ({ start, end }) => [...lines].some((n) => n > start.line && n <= end.line + 1);
+    const held = spans.filter(inside).length;
+    const across = spans.filter((s) => touches(s) && !inside(s)).length;
+    plan.mutate.push(...runs.map(([a, b]) => `${file}:${a}-${b}`));
+    plan.generated += held;
+    plan.notes.push(
+      `${where}: ${held} of ${spans.length} mutant(s)` +
+        (across === 0 ? "" : `, and ${across} more that reach past the changed lines, not mutated`),
+    );
+  }
+  return plan;
+}
+
+/**
  * Start StrykerJS with these options and wait for it to finish.
  *
  * @param {Record<string, unknown>} options Stryker options; `configFile` names the config, and
@@ -518,21 +600,31 @@ export async function runMutate({
       mutator: config.mutator,
       find: findMutants ?? (await loadMutantFinder()),
     });
-    if (mutants.length === 0) {
+    // The change names files from the repository root; the run names them from its directory.
+    const lines = new Map(
+      [...change.files].map(([file, set]) => [
+        relative(cwd, resolve(change.root, file)).split(sep).join("/"),
+        set,
+      ]),
+    );
+    const plan = planChangedLines({ cwd, files, linesOf: (file) => lines.get(file), mutants });
+    if (plan.generated === 0) {
       mkdirSync(dirname(resolve(cwd, report)), { recursive: true });
       writeFileSync(resolve(cwd, report), emptyReport(cwd));
       out(
-        `cosyte-mutate: no mutants were generated: the ${files.length} changed source file(s) against ${options.base} hold no code Stryker mutates (a change to types or comments only, for example):\n`,
+        `cosyte-mutate: no mutants were generated: no mutant in the ${files.length} changed source file(s) against ${options.base} lies wholly on changed lines (a change to types, comments or deleted lines only, for example):\n`,
       );
-      for (const file of files) out(`  ${file}\n`);
+      for (const note of plan.notes) out(`  ${note}\n`);
       out(`cosyte-mutate: nothing to mutate. Wrote an empty ${report}.\n`);
       return 0;
     }
-    out(`cosyte-mutate: mutating ${files.length} changed file(s) against ${options.base}:\n`);
-    for (const file of files) out(`  ${file}\n`);
+    out(
+      `cosyte-mutate: mutating the changed lines of ${files.length} changed file(s) against ${options.base}: ${plan.generated} of the ${plan.total} mutant(s) in them, those wholly on changed lines:\n`,
+    );
+    for (const note of plan.notes) out(`  ${note}\n`);
     await stryker({
       configFile,
-      mutate: files,
+      mutate: plan.mutate,
       jsonReporter: { fileName: report },
       htmlReporter: { fileName: htmlReportFor(report) },
     });

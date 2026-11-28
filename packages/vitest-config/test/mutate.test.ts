@@ -38,6 +38,9 @@ import {
   loadChangeReader,
   loadConfig,
   loadMutantFinder,
+  describeLines,
+  planChangedLines,
+  lineRuns,
   parseMutateArgs,
   parseShard,
   runMutate,
@@ -263,7 +266,8 @@ describe("runMutate", () => {
     root,
     base: "main",
     mergeBase: "abc",
-    files: new Map(files.map((f) => [f, new Set([1])])),
+    // Every file's first three lines, which hold the whole of CODE.
+    files: new Map(files.map((f) => [f, new Set([1, 2, 3])])),
   });
 
   it("full: removes an old report, then starts Stryker with the config", async () => {
@@ -300,13 +304,16 @@ describe("runMutate", () => {
     });
     expect(r).toEqual({
       code: 0,
-      out: "cosyte-mutate: mutating 2 changed file(s) against main:\n  src/a.ts\n  src/b.ts\n",
+      out:
+        "cosyte-mutate: mutating the changed lines of 2 changed file(s) against main: 2 of the 2 mutant(s) in them, those wholly on changed lines:\n" +
+        "  src/a.ts, changed lines 1-3: 2 of 2 mutant(s)\n" +
+        "  src/b.ts, changed lines 1-3: 0 of 0 mutant(s)\n",
       err: "",
     });
     expect(calls).toEqual([
       {
         configFile: join(d, "s.mjs"),
-        mutate: ["src/a.ts", "src/b.ts"],
+        mutate: ["src/a.ts:1-3", "src/b.ts:1-3"],
         jsonReporter: { fileName: join("reports", "mutation", "changed.json") },
         htmlReporter: { fileName: join("reports", "mutation", "changed.html") },
       },
@@ -348,8 +355,9 @@ describe("runMutate", () => {
     expect(r).toEqual({
       code: 0,
       out:
-        "cosyte-mutate: no mutants were generated: the 2 changed source file(s) against origin/main hold no code Stryker mutates (a change to types or comments only, for example):\n" +
-        "  src/notes.ts\n  src/types.ts\n" +
+        "cosyte-mutate: no mutants were generated: no mutant in the 2 changed source file(s) against origin/main lies wholly on changed lines (a change to types, comments or deleted lines only, for example):\n" +
+        "  src/notes.ts, changed lines 1-3: 0 of 0 mutant(s)\n" +
+        "  src/types.ts, changed lines 1-3: 0 of 0 mutant(s)\n" +
         `cosyte-mutate: nothing to mutate. Wrote an empty ${join("reports", "mutation", "changed.json")}.\n`,
       err: "",
     });
@@ -370,7 +378,7 @@ describe("runMutate", () => {
       changes: changesOf(["src/a.ts"], d),
       findMutants: async (files, mutator) => {
         seen.push(files, mutator);
-        return [{ fileName: files[0]!.name }];
+        return [{ fileName: files[0]!.name, location: span(0, 0, 0, 5) }];
       },
       stryker: async (options) => {
         calls.push(options);
@@ -382,6 +390,60 @@ describe("runMutate", () => {
       { excludedMutations: ["BlockStatement"] },
     ]);
     expect(calls).toHaveLength(1);
+  });
+
+  it("changed: mutates only the changed lines, reading them from the repository root", async () => {
+    const repo = dir();
+    const pkg = join(repo, "packages", "p");
+    const source = [
+      "export function sum(a: number, b: number): number {", // 1
+      "  return a + b;", // 2
+      "}", // 3
+      "// A comment.", // 4
+      "export function less(a: number, b: number): boolean {", // 5
+      "  const lower = a < b;", // 6
+      "  return lower;", // 7
+      "}", // 8
+      "export const both = (a: boolean, b: boolean): boolean =>", // 9
+      "  a &&", // 10
+      "  b;", // 11
+      "",
+    ].join("\n");
+    write(pkg, { [DEFAULT_CONFIG]: CONFIG, "src/a.ts": source });
+    const changed = (lines: number[]) => () => ({
+      root: repo,
+      files: new Map([["packages/p/src/a.ts", new Set(lines)]]),
+    });
+    const calls: { mutate: string[] }[] = [];
+    const runOn = (lines: number[]) =>
+      run(pkg, ["changed", "--base", "main"], {
+        changes: changed(lines),
+        stryker: async (options) => {
+          calls.push(options as { mutate: string[] });
+        },
+      });
+    // Line 6: the statement and the less-than on it; the function's body reaches past it, and is
+    // counted, not mutated.
+    const inside = await runOn([6]);
+    expect(inside.code, inside.err).toBe(0);
+    expect(calls.pop()!.mutate).toEqual(["src/a.ts:6-6"]);
+    expect(inside.out).toMatch(
+      /^cosyte-mutate: mutating the changed lines of 1 changed file\(s\) against main: [1-9]\d* of the \d+ mutant\(s\) in them, those wholly on changed lines:\n {2}src\/a\.ts, changed line 6: [1-9]\d* of \d+ mutant\(s\), and 1 more that reach past the changed lines, not mutated\n$/,
+    );
+    // Lines 10 and 11 hold a two-line expression whole; with 5 to 6 they are two runs.
+    const split = await runOn([11, 6, 10, 5]);
+    expect(split.code, split.err).toBe(0);
+    expect(calls.pop()!.mutate).toEqual(["src/a.ts:5-6", "src/a.ts:10-11"]);
+    expect(split.out).toContain("  src/a.ts, changed lines 5-6, 10-11: ");
+    // Line 4 is a comment, and a line only deleted leaves none: nothing is mutated.
+    for (const lines of [[4], []]) {
+      const none = await runOn(lines);
+      expect(none.code, none.err).toBe(0);
+      expect(none.out).toMatch(/^cosyte-mutate: no mutants were generated: /);
+      expect(none.out).toContain("nothing to mutate. Wrote an empty");
+    }
+    expect(calls).toEqual([]);
+    expect(readFileSync(join(pkg, "reports/mutation/changed.json"), "utf8")).toBe(emptyReport(pkg));
   });
 
   it("changed: exits 2 when a changed source file cannot be read or parsed", async () => {
@@ -553,6 +615,89 @@ describe("@cosyte/script-utils is an optional peer, loaded only by a changed run
   });
 });
 
+/** A span from 0-based line and column pairs, as the instrumenter gives a mutant's location. */
+const span = (l1: number, c1: number, l2: number, c2: number) => ({
+  start: { line: l1, column: c1 },
+  end: { line: l2, column: c2 },
+});
+
+describe("lineRuns and describeLines", () => {
+  it("joins runs of consecutive lines, whatever their order", () => {
+    expect(lineRuns(new Set([9, 3, 4, 5, 12, 11, 7]))).toEqual([
+      [3, 5],
+      [7, 7],
+      [9, 9],
+      [11, 12],
+    ]);
+    expect(lineRuns(new Set([10, 2, 1]))).toEqual([
+      [1, 2],
+      [10, 10],
+    ]);
+    expect(lineRuns(new Set())).toEqual([]);
+    expect(describeLines(new Set([9, 3, 4, 5, 12, 11, 7]))).toBe("3-5, 7, 9, 11-12");
+    expect(describeLines(new Set([1]))).toBe("1");
+    expect(describeLines(new Set([2, 1]))).toBe("1-2");
+    expect(describeLines(new Set())).toBe("");
+  });
+});
+
+describe("planChangedLines", () => {
+  const mutant = (fileName: string, location: ReturnType<typeof span>) => ({ fileName, location });
+
+  it("gives Stryker a range per run of changed lines, and counts the mutants inside and across them", () => {
+    const cwd = join(root, "plan");
+    const a = join(cwd, "src/a.ts");
+    const b = join(cwd, "src/b.ts");
+    const mutants = [
+      mutant(a, span(0, 0, 4, 1)),
+      mutant(a, span(1, 2, 1, 8)),
+      mutant(a, span(6, 0, 6, 4)),
+      mutant(b, span(0, 0, 0, 3)),
+      mutant(join(cwd, "src/other.ts"), span(1, 0, 1, 9)),
+    ];
+    const lines: Record<string, Set<number>> = {
+      "src/a.ts": new Set([2, 3]),
+      "src/b.ts": new Set([5]),
+      "src/c.ts": new Set(),
+    };
+    const plan = planChangedLines({
+      cwd,
+      files: ["src/a.ts", "src/b.ts", "src/c.ts"],
+      linesOf: (file) => lines[file]!,
+      mutants,
+    });
+    expect(plan).toEqual({
+      mutate: ["src/a.ts:2-3", "src/b.ts:5-5"],
+      generated: 1,
+      total: 4,
+      notes: [
+        "src/a.ts, changed lines 2-3: 1 of 3 mutant(s), and 1 more that reach past the changed lines, not mutated",
+        "src/b.ts, changed line 5: 0 of 1 mutant(s)",
+        "src/c.ts, no added or changed line: 0 of 0 mutant(s)",
+      ],
+    });
+  });
+
+  it("mutates a file whole when its path holds a character a glob reads", () => {
+    const cwd = join(root, "plan");
+    const odd = join(cwd, "src/[id].ts");
+    const plan = planChangedLines({
+      cwd,
+      files: ["src/[id].ts"],
+      linesOf: () => new Set([1]),
+      mutants: [mutant(odd, span(0, 0, 0, 3)), mutant(odd, span(3, 0, 3, 3))],
+    });
+    expect(plan).toEqual({
+      mutate: ["src/[id].ts"],
+      generated: 2,
+      total: 2,
+      notes: [
+        "src/[id].ts, changed line 1: all 2 mutant(s), the whole file, as its path holds a character a glob reads",
+      ],
+    });
+  });
+});
+
 describe("loadMutantFinder", () => {
   it("finds mutants with Stryker's instrumenter, under the config's mutator options", async () => {
     const find = await loadMutantFinder();
@@ -568,6 +713,10 @@ describe("loadMutantFinder", () => {
     expect(ignored(all)).toEqual([]);
     expect(ignored(some)).toEqual(["BlockStatement"]);
     expect(await find([{ name, content: TYPES_ONLY }])).toEqual([]);
+    // A directive naming no mutator makes the instrumenter warn, which the finder keeps quiet.
+    const odd =
+      "// Stryker disable next-line NoSuchMutator: an invented name\nexport const a = 1 + 2;\n";
+    expect((await find([{ name, content: odd }])).length).toBeGreaterThan(0);
     // The config's parser plugins replace Stryker's: with none, JSX in a .js file does not parse.
     const jsx = { name: join(root, "a.js"), content: "export const a = () => <b>{1 + 2}</b>;\n" };
     expect((await find([jsx])).length).toBeGreaterThan(0);
@@ -986,7 +1135,7 @@ describe("runMutate, a sharded or incremental full run", () => {
     const calls: unknown[] = [];
     const r = await run(d, ["changed", "--base", "main"], {
       env: { [SHARD_VARIABLE]: "nonsense", [INCREMENTAL_VARIABLE]: "i.json" },
-      changes: () => ({ root: d, files: new Map([["src/a.ts", new Set([1])]]) }),
+      changes: () => ({ root: d, files: new Map([["src/a.ts", new Set([2])]]) }),
       stryker: async (options) => {
         calls.push(options);
       },
@@ -995,7 +1144,7 @@ describe("runMutate, a sharded or incremental full run", () => {
     expect(calls).toEqual([
       {
         configFile: join(d, DEFAULT_CONFIG),
-        mutate: ["src/a.ts"],
+        mutate: ["src/a.ts:2-2"],
         jsonReporter: { fileName: join("reports", "mutation", "changed.json") },
         htmlReporter: { fileName: join("reports", "mutation", "changed.html") },
       },
@@ -1158,6 +1307,71 @@ describe("the bin", () => {
     expect(JSON.parse(readFileSync(join(out, "changed.json"), "utf8")).files).toEqual({});
   });
 
+  it("mutates only the mutants on a change's changed lines, for real, and leaves the rest of the file alone", () => {
+    const d = mkdtempSync(join(PACKAGE_DIR, ".e2e-"));
+    try {
+      const source = [
+        "export function sum(a: number, b: number): number {",
+        "  return a + b;",
+        "}",
+        "export function less(a: number, b: number): boolean {",
+        "  return a < b;",
+        "}",
+        "",
+      ].join("\n");
+      write(d, {
+        "package.json": '{ "type": "module" }\n',
+        "stryker-copy.js": readFileSync(join(PACKAGE_DIR, "stryker.js"), "utf8"),
+        "src/sum.ts": source,
+        "test/sum.test.ts":
+          'import { expect, it } from "vitest";\nimport { less, sum } from "../src/sum.js";\nit("adds", () => expect(sum(2, 3)).toBe(5));\nit("compares", () => { expect(less(1, 2)).toBe(true); expect(less(2, 2)).toBe(false); expect(less(3, 2)).toBe(false); });\n',
+        "vitest.config.ts":
+          'import { defineConfig } from "vitest/config";\nexport default defineConfig({ test: { include: ["test/**/*.test.ts"] } });\n',
+        "stryker.config.mjs":
+          'import { cosyteStryker } from "./stryker-copy.js";\nexport default cosyteStryker({ stryker: { concurrency: 1, reporters: ["json"] } });\n',
+      });
+      const git = (...args: string[]) => {
+        const r = spawnSync("git", args, { cwd: d, encoding: "utf8" });
+        expect(r.status, r.stderr).toBe(0);
+      };
+      git("init", "-q");
+      git(
+        "add",
+        "package.json",
+        "stryker-copy.js",
+        "src",
+        "test",
+        "vitest.config.ts",
+        "stryker.config.mjs",
+      );
+      git("-c", "user.name=Test", "-c", "user.email=test@example.com", "commit", "-q", "-m", "a");
+      // A wider body for less(): lines 5 and 6 are new, and sum() is untouched.
+      writeFileSync(
+        join(d, "src/sum.ts"),
+        source.replace("  return a < b;", "  const lower = a < b;\n  return lower;"),
+      );
+      const r = bin(["changed", "--base", "HEAD"], noCi(), d);
+      expect(r.status, r.stderr).toBe(0);
+      const report = JSON.parse(readFileSync(join(d, "reports/mutation/changed.json"), "utf8"));
+      const mutants = report.files["src/sum.ts"].mutants as {
+        mutatorName: string;
+        status: string;
+        location: { start: { line: number }; end: { line: number } };
+      }[];
+      // The mutants of less(), whose body and lines changed; none of sum()'s, on lines 1 to 3.
+      expect(mutants.length).toBeGreaterThan(0);
+      expect(mutants.every((m) => m.location.start.line >= 4)).toBe(true);
+      expect(mutants.map((m) => m.mutatorName)).toContain("EqualityOperator");
+      expect(mutants.map((m) => m.mutatorName)).not.toContain("ArithmeticOperator");
+      expect(mutants.every((m) => m.status === "Killed")).toBe(true);
+      expect(r.stdout).toMatch(
+        /^cosyte-mutate: mutating the changed lines of 1 changed file\(s\) against HEAD: \d+ of the \d+ mutant\(s\) in them, those wholly on changed lines:\n {2}src\/sum\.ts, changed lines 5-6: \d+ of \d+ mutant\(s\), and 1 more that reach past the changed lines, not mutated\n/,
+      );
+    } finally {
+      rmSync(d, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it("exits 0 with the reason, starting no Stryker run, on a change whose files hold no mutant", () => {
     // A package Stryker could run in, inside this one so Vitest and the runner resolve, in a git
     // repository of its own. The change touches a file of types and comments only.
@@ -1197,8 +1411,8 @@ describe("the bin", () => {
       const r = bin(["changed", "--base", "HEAD"], noCi(), d);
       expect(r.status, r.stderr).toBe(0);
       expect(r.stdout).toBe(
-        "cosyte-mutate: no mutants were generated: the 1 changed source file(s) against HEAD hold no code Stryker mutates (a change to types or comments only, for example):\n" +
-          "  src/types.ts\n" +
+        "cosyte-mutate: no mutants were generated: no mutant in the 1 changed source file(s) against HEAD lies wholly on changed lines (a change to types, comments or deleted lines only, for example):\n" +
+          "  src/types.ts, changed lines 6-7: 0 of 0 mutant(s)\n" +
           `cosyte-mutate: nothing to mutate. Wrote an empty ${join("reports", "mutation", "changed.json")}.\n`,
       );
       expect(r.stderr).toBe("");

@@ -193,8 +193,9 @@ exactly one shard, and writes `reports/mutation/shard-<k>-of-<n>.json`, never `m
 shards' reports are merged into `mutation.json` before the ratchet reads it. With
 `COSYTE_MUTATE_INCREMENTAL_FILE` set, StrykerJS keeps its incremental results in that file, so a
 later run retests only what changed. A malformed shard exits 2; with neither variable set, a full
-run is unchanged. `cosyte-mutate changed --base <ref>` mutates only the source
-files a change touched, whole, and writes `reports/mutation/changed.json`, a separate file so a
+run is unchanged. `cosyte-mutate changed --base <ref>` mutates only the changed
+lines of the source files a change touched (each mutant whose span holds a changed line, and any
+inside one), and writes `reports/mutation/changed.json`, a separate file so a
 run over a few files is never read as the package's score. A change with no changed source file
 starts no run: it writes an empty report, so the ratchet can tell "ran, nothing to mutate" from
 "never ran", and exits 0.
