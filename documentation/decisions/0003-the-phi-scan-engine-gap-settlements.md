@@ -1,6 +1,7 @@
 # 0003: How the shared phi-scan engine settles the eight gaps its first consumer found
 
-- **Status:** Accepted (2026-09-19); N3 added 2026-11-09; N4 added 2026-11-28
+- **Status:** Accepted (2026-09-19); N3 added 2026-11-09; N4 added 2026-11-28; decision 5 added
+  2026-11-28
 - **Scope:** the `./phi-scan` export of `@cosyte/script-utils`, and every repository that consumes
   it. It does not reach the per-repo axes (`exitCodes`, `scanRoots`, `isStagedReadable`, the
   per-standard `detect`, the allow-list and override-log files), which stay each repository's own.
@@ -89,6 +90,34 @@ and it now follows the run's declared scope rather than the flag:
 
 The flag still does not choose the MODE. Letting it made `--allow-fixture X` scan exactly `X`, then
 withdraw it, then report a clean whole run over a corpus it never touched.
+
+### 5. A symbolic link on any path the scan reads is refused, never followed
+
+A named path used to be normalised with `resolve()`, which is lexical, and then checked and read
+with calls that follow a link. So a named path that is, or passes through, a link was read through
+it: a link to a clean file reported clean, and a link out of the repository read a file outside it.
+A scan root under a linked directory (`corpus/inner`, with `corpus` a link) was walked on the far
+side of the link the same way, because `lstat` asks only about the last component.
+
+Every place the engine opens a path now settles it one way:
+
+| route             | how a link is met                                                                                                                                                                            |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| a named path      | every prefix of the spelling AS GIVEN is checked with `lstat` before anything else, so `x/`, `x/.`, `nope/../x`, `linked/../x` and a dangling link all refuse, naming the path and the link. |
+| a scan root       | the same check on the root's path, so a root under a link refuses as well as a root that is one.                                                                                             |
+| inside the walk   | unchanged: a `Dirent` is an `lstat` answer, so a link to a file or to a directory is listed as unscannable and refused, never descended.                                                     |
+| `--staged`, index | unchanged: both read blobs from git by path or object id, never from the working tree, and refuse a mode-120000 entry.                                                                       |
+
+Every refusal exits at the refuse code and names the link's own path, never its target. Two limits
+are stated rather than left to be found. The repository root and its ancestors are not checked,
+because they are where a caller keeps the repository (a temp directory reached through a link is
+common) and an absolute spelling of a file inside passes through all of them; a prefix elsewhere
+outside the repository, such as `../sibling`, is checked. And the check and the read are two
+lookups, so a link swapped in between them is still followed; nothing here closes that window.
+
+The engine's own suite (`packages/script-utils/test/phi-scan-links.test.ts`) pins each spelling,
+the dangling link, the link to a directory, the root under a link, and the walk's and the staged
+route's existing refusals.
 
 ## What this narrows, and what still refuses it (AC-8)
 
