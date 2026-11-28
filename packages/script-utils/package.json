@@ -36,7 +36,8 @@
     "cosyte-catalog": "bin/cosyte-catalog.js",
     "cosyte-ratchet": "bin/cosyte-ratchet.js",
     "cosyte-docs-content": "bin/cosyte-docs-content.js",
-    "cosyte-release-pr": "bin/cosyte-release-pr.js"
+    "cosyte-release-pr": "bin/cosyte-release-pr.js",
+    "cosyte-api-surface": "bin/cosyte-api-surface.js"
   },
   "types": "index.d.ts",
   "exports": {
@@ -87,6 +88,10 @@
     "./release-pr": {
       "types": "./release-pr.d.ts",
       "default": "./release-pr.js"
+    },
+    "./api-surface": {
+      "types": "./api-surface.d.ts",
+      "default": "./api-surface.js"
     }
   },
   "files": [
@@ -116,6 +121,8 @@
     "docs-content-ratchet.json",
     "release-pr.js",
     "release-pr.d.ts",
+    "api-surface.js",
+    "api-surface.d.ts",
     "check-no-emdash.sh",
     "bin",
     "README.md",

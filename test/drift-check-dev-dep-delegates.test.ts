@@ -129,8 +129,9 @@ describe("the declaration is true of @cosyte/process", () => {
 
 describe("the scaffold is born wired and clean", () => {
   it("declares @cosyte/process and, of the tools it covers, only typescript and vitest, at its pins", () => {
-    // vitest because the tests import it, and typescript because scripts/api-surface.ts imports the
-    // compiler: pnpm does not hoist a dependency of @cosyte/process to where either import resolves.
+    // vitest because the tests import it, and typescript because cosyte-api-surface loads the
+    // package's own compiler: pnpm does not hoist a dependency of @cosyte/process to where either
+    // import resolves.
     const dev = TEMPLATE.devDependencies ?? {};
     expect(dev["@cosyte/process"]).toBeDefined();
     const covered = REQUIREMENTS.devDepDelegates.flatMap((d) => d.covers);
