@@ -186,4 +186,13 @@ describe("the emitted docs-content test", () => {
     expect(call, "the emitted test no longer builds with pnpm").not.toBeNull();
     expect(call?.[0]).toContain('shell: process.platform === "win32"');
   });
+
+  it("hands the snippet loader a file URL, which Windows needs for a drive-letter path", () => {
+    // On Windows the ESM loader reads `D:\...` as a URL whose scheme is `d:` and refuses it.
+    const source = readFileSync(join(repo, "test", "docs-content.test.ts"), "utf8");
+    expect(source).toContain('import { pathToFileURL } from "node:url";');
+    const resolve = /resolve: \(specifier\) =>[^;]*?: undefined/s.exec(source);
+    expect(resolve, "the emitted test no longer resolves the package").not.toBeNull();
+    expect(resolve?.[0]).toMatch(/pathToFileURL\(\s*join\(root, "dist", "index\.mjs"\)\s*\)\.href/);
+  });
 });
