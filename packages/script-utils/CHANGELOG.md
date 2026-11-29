@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.17
+
+### Patch Changes
+
+- 64c15d2: The package catalog now carries `@cosyte/astm`'s current description, as its latest release on npm states it.
+
 ## 0.1.16
 
 ### Patch Changes
