@@ -94,7 +94,7 @@
     {
       "name": "@cosyte/astm",
       "slug": "astm",
-      "description": "ASTM parser, serializer, and builder for Node.js and TypeScript: lenient on parse, spec-clean on emit.",
+      "description": "ASTM parser, serializer, and builder for Node.js and TypeScript: lenient on parse, with a builder that writes spec-clean records.",
       "line": "0.1",
       "engines": {
         "node": ">=22.0.0"
