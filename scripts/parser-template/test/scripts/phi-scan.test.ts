@@ -12,19 +12,37 @@
  * path (argv parse, exit code, stderr) is exercised. Violator/clean files are
  * written to a throwaway temp dir so they never pollute the committed corpus.
  *
+ * TWO HOSTS SHAPE HOW. `tsx` is started as the file its manifest names, with the
+ * running Node: on Windows the entry under `node_modules/.bin` is a `.cmd` shim,
+ * which Node starts only through a shell. And the temp dir is resolved before
+ * use: on macOS `os.tmpdir()` passes through the `/var` symbolic link, and the
+ * scanner refuses any path through a link.
+ *
  * SECURITY: every subprocess call here uses spawnSync with array args. No exec,
  * no shell-form.
  */
 
 import { describe, it, expect, beforeAll, afterAll } from "vitest";
 import { spawnSync } from "node:child_process";
-import { writeFileSync, mkdtempSync, rmSync } from "node:fs";
+import { writeFileSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 
 const REPO_ROOT = process.cwd();
 const SCANNER_PATH = join(REPO_ROOT, "scripts", "phi-scan.ts");
-const TSX_BIN = join(REPO_ROOT, "node_modules", ".bin", "tsx");
+const TSX_CLI = tsxCli();
+
+/** The file the `tsx` bin runs, as tsx's own manifest names it. */
+function tsxCli(): string {
+  const dir = join(REPO_ROOT, "node_modules", "tsx");
+  const manifestPath = join(dir, "package.json");
+  const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as {
+    bin?: string | Record<string, string>;
+  };
+  const entry = typeof manifest.bin === "string" ? manifest.bin : manifest.bin?.["tsx"];
+  if (entry === undefined) throw new Error(`${manifestPath} declares no tsx bin`);
+  return join(dir, entry);
+}
 
 let dir: string;
 
@@ -35,7 +53,7 @@ interface RunResult {
 }
 
 function runScanner(args: string[]): RunResult {
-  const r = spawnSync(TSX_BIN, [SCANNER_PATH, ...args], {
+  const r = spawnSync(process.execPath, [TSX_CLI, SCANNER_PATH, ...args], {
     cwd: REPO_ROOT,
     encoding: "utf8",
     shell: false,
@@ -51,7 +69,7 @@ function scan(name: string, content: string): RunResult {
 }
 
 beforeAll(() => {
-  dir = mkdtempSync(join(tmpdir(), "phi-scan-"));
+  dir = realpathSync(mkdtempSync(join(tmpdir(), "phi-scan-")));
 });
 
 afterAll(() => {
