@@ -19,7 +19,12 @@ import { docSnippetSuite } from "@cosyte/vitest-config/snippets";
 const root = join(import.meta.dirname, "..");
 
 beforeAll(() => {
-  execFileSync("pnpm", ["build"], { cwd: root, stdio: "inherit" });
+  // On Windows `pnpm` is a `.cmd` shim, which Node starts only through a shell.
+  execFileSync("pnpm", ["build"], {
+    cwd: root,
+    stdio: "inherit",
+    shell: process.platform === "win32",
+  });
 }, 120_000);
 
 docSnippetSuite({
