@@ -49,7 +49,7 @@
     {
       "name": "@cosyte/ccda",
       "slug": "ccda",
-      "description": "C-CDA parser, serializer, and builder for Node.js and TypeScript: lenient on parse, spec-clean on emit.",
+      "description": "C-CDA parser, serializer, builder, and editor for Node.js and TypeScript: lenient on parse, with every tolerated quirk reported as a coded warning.",
       "line": "0.1",
       "engines": {
         "node": ">=22.0.0"
