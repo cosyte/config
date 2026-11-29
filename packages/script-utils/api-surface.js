@@ -41,13 +41,19 @@
  * THE TYPESCRIPT VERSION IS PART OF THE RECORD. Entries are printed by the compiler, so this loads
  * the `typescript` the package itself installs, never one of its own (this package has no
  * dependencies), and a record derived under another version is drift. Fully qualified names are not
- * printed: they embed the absolute path of the declarations. A member keyed by a well-known symbol
- * is printed as `[Symbol.iterator]`, never as the compiler's internal `__@iterator@497`, whose
- * number moves whenever the bundle changes size.
+ * printed: they embed the absolute path of the declarations. A type the declarations use but do not
+ * export still prints as `import("<absolute path>/index").Name`, so the path is cut to the file's
+ * own name, `import("./index").Name`, and the record reads the same on every machine and from a
+ * build in any folder; a specifier that is not an absolute path is printed as the compiler wrote
+ * it. A member keyed by a well-known symbol is printed as `[Symbol.iterator]`, never as the
+ * compiler's internal `__@iterator@497`, whose number moves whenever the bundle changes size.
  *
  * Where a subpath's declarations import the package by its own name, that name resolves to the
  * root entry's declarations in the same build, so a fresh build in a temporary folder is read
- * whole; `fast-check`, the optional peer `/arbitraries` imports, resolves from the package root.
+ * whole. Every peer dependency the package declares, and `fast-check`, which a `/arbitraries` entry
+ * imports, resolves from the package root, so a build read from outside the package still sees the
+ * peers' types. A peer that is not optional and is not installed is a missing input (exit 2): its
+ * types would print as `any`, which is a run that could not finish, never drift.
  *
  * NOTHING HERE CALLS `process.exit`: `runApiSurface` returns the exit code. 0 the surface matches
  * (or was written), 1 it drifted, 2 the check could not run.
@@ -200,6 +206,19 @@ function deriveSurface(ts, declarationsPath, paths) {
 }
 
 /**
+ * Cut every absolute path in a printed `import("...")` to the file's own name: the path names the
+ * machine and the folder the build was read from, not the API. A POSIX path (`/home/...`) and a
+ * Windows one (`C:/...` or `C:\...`) are both absolute; a package name or a relative path is left
+ * as printed.
+ *
+ * @param {string} text A printed type.
+ * @returns {string}
+ */
+function withoutAbsolutePaths(text) {
+  return text.replace(/import\("(?:[A-Za-z]:)?[\\/][^"]*?([^"\\/]+)"\)/g, 'import("./$1")');
+}
+
+/**
  * The function that turns one exported symbol into its record entry.
  *
  * @param {typeof import("typescript")} ts The package's own TypeScript.
@@ -220,7 +239,8 @@ function describer(ts, checker) {
     [F.Variable, "variable"],
   ];
   // `NoTruncation` only: an elided type is a record that stops telling apart what it was written to.
-  const print = (type, at) => checker.typeToString(type, at, ts.TypeFormatFlags.NoTruncation);
+  const print = (type, at) =>
+    withoutAbsolutePaths(checker.typeToString(type, at, ts.TypeFormatFlags.NoTruncation));
   const hidden = ts.ModifierFlags.Private | ts.ModifierFlags.Protected;
   const isPublic = (property) =>
     !property.getName().startsWith("#") &&
@@ -477,28 +497,56 @@ function parseArgs(argv, names) {
 }
 
 /**
+ * Where the declarations' imports of the package's peers resolve: each peer dependency, and
+ * `fast-check`, resolved from the package root. A build read from a folder outside the package
+ * would otherwise resolve them to nothing, and every type naming them would print as `any`.
+ *
+ * @param {typeof import("typescript")} ts The package's own TypeScript.
+ * @param {Record<string, unknown>} manifest The package's `package.json`.
+ * @param {string} cwd The package root.
+ * @returns {Record<string, string[]>}
+ * @throws {MissingInputError} When a peer that is not optional is not installed.
+ */
+function peerPaths(ts, manifest, cwd) {
+  const peers = Object.keys(manifest.peerDependencies ?? {});
+  const meta = manifest.peerDependenciesMeta ?? {};
+  /** @type {Record<string, string[]>} */
+  const paths = {};
+  for (const peer of new Set([...peers, "fast-check"])) {
+    const resolved = ts.resolveModuleName(
+      peer,
+      join(cwd, "package.json"),
+      { moduleResolution: ts.ModuleResolutionKind.Bundler, module: ts.ModuleKind.ESNext },
+      ts.sys,
+    ).resolvedModule?.resolvedFileName;
+    if (resolved !== undefined) {
+      paths[peer] = [resolved];
+    } else if (peers.includes(peer) && meta[peer]?.optional !== true) {
+      throw new MissingInputError(
+        `the peer dependency ${peer} is not installed in ${cwd}, so the types the declarations ` +
+          "take from it would print as `any`. Install it (`pnpm install`).",
+      );
+    }
+  }
+  return paths;
+}
+
+/**
  * Check or write one entry point's record.
  *
  * @returns {number} The exit code for this entry point.
  */
-function runEntry(ts, point, rootDeclarations, packageName, cwd, options, stdout, stderr) {
+function runEntry(ts, point, rootDeclarations, manifest, cwd, options, stdout, stderr) {
+  const packageName = manifest.name;
   const declarations = resolve(cwd, options.declarations ?? point.declarations);
   const inventoryPath = resolve(cwd, options.inventory ?? point.inventory);
   /** @type {Record<string, string[]>} */
-  const paths = {};
+  const paths = peerPaths(ts, manifest, cwd);
   if (rootDeclarations !== undefined) {
     // The root entry's declarations, at the same place relative to these as in the package.
     const fromHere = relative(dirname(point.declarations), rootDeclarations);
     paths[packageName] = [resolve(dirname(declarations), fromHere)];
   }
-  const fastCheck = ts.resolveModuleName(
-    "fast-check",
-    join(cwd, "package.json"),
-    { moduleResolution: ts.ModuleResolutionKind.Bundler, module: ts.ModuleKind.ESNext },
-    ts.sys,
-  ).resolvedModule?.resolvedFileName;
-  if (fastCheck !== undefined) paths["fast-check"] = [fastCheck];
-
   const derived = deriveSurface(ts, declarations, paths);
   if (options.write) {
     const record = {
@@ -605,7 +653,7 @@ export function runApiSurface(options = {}) {
     const point = points.find((candidate) => candidate.entry === name);
     let code;
     try {
-      code = runEntry(ts, point, rootDeclarations, manifest.name, cwd, args, stdout, stderr);
+      code = runEntry(ts, point, rootDeclarations, manifest, cwd, args, stdout, stderr);
     } catch (error) {
       code =
         error instanceof MissingInputError
