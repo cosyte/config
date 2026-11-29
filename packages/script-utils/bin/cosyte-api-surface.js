@@ -19,7 +19,8 @@ release/public-api-<name>.json. --entry picks one (index by default) and --all r
 printed by the package's own typescript, so the package installs it.
 
 Exit 0 the surface matches (or was written), 1 it drifted (each difference is named), 2 the check
-could not run: bad arguments, no typescript, or declarations or a record absent, empty or unreadable.
+could not run: bad arguments, no typescript, a required peer dependency not installed, or
+declarations or a record absent, empty or unreadable.
 `;
 
 const args = process.argv.slice(2);

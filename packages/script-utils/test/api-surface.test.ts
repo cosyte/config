@@ -390,6 +390,66 @@ describe("--write, then the check", () => {
     expect(readFileSync(record, "utf8")).toContain('"type": "() => Arbitrary<string>"');
   });
 
+  it("prints a type the declarations use but do not export by its file's name, not its path", () => {
+    const dts =
+      "interface DemoItem {\n    readonly id: string;\n}\n" +
+      "export type DemoList = readonly DemoItem[];\n";
+    const dir = pkg({
+      "package.json": JSON.stringify({ name: "@cosyte/demo", types: "./dist/index.d.ts" }),
+      "dist/index.d.ts": dts,
+    });
+    const out = mkdtempSync(join(root, "elsewhere-"));
+    writeFileSync(join(out, "index.d.ts"), dts);
+    const texts = [join(dir, "inside.json"), join(out, "outside.json")].map((record, i) => {
+      const args = i === 0 ? [] : ["--declarations", join(out, "index.d.ts")];
+      const r = run(dir, [...args, "--inventory", record, "--write"]);
+      expect(r.code, r.err).toBe(0);
+      return readFileSync(record, "utf8");
+    });
+    expect(texts[0]).toContain(
+      '"at: (index: number) => import(\\"./index\\").DemoItem | undefined"',
+    );
+    expect(texts[0]).not.toContain(root);
+    expect(texts[1]).toBe(texts[0]);
+  });
+
+  it("resolves every peer dependency from the package root, for a build read from outside it", () => {
+    const peer = (name: string) => ({
+      [`node_modules/${name}/package.json`]: JSON.stringify({ name, types: "./index.d.ts" }),
+      [`node_modules/${name}/index.d.ts`]: "export interface DemoSegment {\n    name: string;\n}\n",
+    });
+    const dir = pkg({
+      "package.json": JSON.stringify({
+        name: "@cosyte/demo-mapper",
+        types: "./dist/index.d.ts",
+        peerDependencies: { "@cosyte/demo-peer": "^0.0.0", "@cosyte/demo-extra": "^0.0.0" },
+        peerDependenciesMeta: { "@cosyte/demo-extra": { optional: true } },
+      }),
+      ...peer("@cosyte/demo-peer"),
+    });
+    const out = mkdtempSync(join(root, "outside-"));
+    writeFileSync(
+      join(out, "index.d.ts"),
+      "import { DemoSegment } from '@cosyte/demo-peer';\n" +
+        "export interface DemoMapped extends DemoSegment {\n    readonly mapped: boolean;\n}\n",
+    );
+    const record = join(out, "public-api.json");
+    const args = ["--declarations", join(out, "index.d.ts"), "--inventory", record, "--write"];
+    const r = run(dir, args);
+    expect(r.code, r.err).toBe(0);
+    // Unresolved, the peer's interface would contribute no members at all.
+    expect(JSON.parse(readFileSync(record, "utf8")).exports[0].members).toEqual([
+      "mapped: boolean",
+      "name: string",
+    ]);
+
+    // A peer that is not optional and is not installed is a run that could not finish.
+    rmSync(join(dir, "node_modules", "@cosyte", "demo-peer"), { recursive: true });
+    const refused = run(dir, args);
+    expect(refused.code).toBe(2);
+    expect(refused.err).toContain("the peer dependency @cosyte/demo-peer is not installed");
+  });
+
   it("records a subpath of a package with no root entry point when --entry names it", () => {
     const manifest = { name: "@cosyte/demo", exports: { "./only": { types: "./only.d.ts" } } };
     const dir = pkg({

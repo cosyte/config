@@ -561,16 +561,21 @@ The entry points are the keys of `exports` in `package.json` that name declarati
 `release/public-api-<name>.json`. The declarations are the `types` an `import` resolves.
 `--declarations <path>` reads another build (a test builds into a temporary folder) and
 `--inventory <path>` another record. Where a subpath's declarations import the package by name, the
-name resolves to the root entry's declarations in the same build.
+name resolves to the root entry's declarations in the same build. Each peer dependency, and
+`fast-check`, resolves from the package root, so a build read from another folder still sees its
+peers' types.
 
 A record lists each export by name with its kind, its printed type, and its public members, sorted.
 It is printed by the `typescript` the package installs, and records that version, so the package
-must install it; a record derived under another version is drift. A check never rewrites the
-record: `--write` does, and its diff is reviewed.
+must install it; a record derived under another version is drift. A type the declarations use but
+do not export prints as `import("./index").Name`, with the file's name in place of its absolute
+path, so the record is the same on every machine. A check never rewrites the record: `--write`
+does, and its diff is reviewed.
 
 Exit 0 the surface matches (or was written), 1 it drifted, with each export added, removed or
-changed named, and 2 the check could not run: an argument it does not take, no `typescript`, or
-declarations or a record that is absent, empty, or unreadable. An empty surface is never a match.
+changed named, and 2 the check could not run: an argument it does not take, no `typescript`, a peer
+dependency that is not optional and not installed, or declarations or a record that is absent,
+empty, or unreadable. An empty surface is never a match.
 
 A library that kept its own `scripts/api-surface.ts` switches without regenerating: the record
 layout is the same byte for byte, and the check does not compare `$comment`, the one line the next
