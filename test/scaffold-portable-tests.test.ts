@@ -43,6 +43,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { stripVTControlCharacters } from "node:util";
 
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
@@ -78,7 +79,9 @@ function runEmittedPhiScanTest(env: NodeJS.ProcessEnv): { code: number | null; o
     [vitestBin, "run", "--config", vitestConfig, "--root", repo],
     { cwd: repo, encoding: "utf8", timeout: TIMEOUT, env: { ...process.env, ...env } },
   );
-  return { code: r.status, output: `${r.stdout ?? ""}${r.stderr ?? ""}` };
+  // CI forces color, so the summary line is read with its escape codes taken out.
+  const output = stripVTControlCharacters(`${r.stdout ?? ""}${r.stderr ?? ""}`);
+  return { code: r.status, output };
 }
 
 /** The POSIX `node_modules/.bin/tsx` shim, as pnpm writes it on Linux and macOS. */
