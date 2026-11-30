@@ -1,5 +1,23 @@
 # Changelog
 
+## 0.1.20
+
+### Patch Changes
+
+- 59d8ab6: `checkDocsContent` and `cosyte-docs-content` now pass an example page with no example in `examples/` when the page carries no code, and `IMPERATIVE_VERBS` now holds "destroy" and "place".
+
+  An example page with no example used to fail under `example-page` whatever it held. It still fails when it carries code (a fenced block at any indent, a `## Code` heading, or a `<pre>`, `<code>` or `<CodeBlock>` element), since that code has no file to be written from. A page that carries none is held only to its place under Examples. A how-to guide titled "Destroy a deployment" or "Place it in your network" no longer fails `howto-title`.
+
+- 59d8ab6: The PHI scan's email check (`runPhiScan`, `cosyte-phi-scan`) now reads a file in time linear in its length, so a long run of digits joined by dashes or dots no longer takes seconds to scan.
+
+  It used to try a match from every digit of such a run and read the run to its end each time, which took about 4 seconds for a 64 KB file and 36 seconds for a 200 KB one. It now tries a match once for each `@` sign. It finds the same addresses as before, at the same places.
+
+  `emailMatches` is exported from `@cosyte/script-utils/phi-scan`: it yields the email matches the floor reads, the same ones `matchAll` finds with the floor's pattern, at the same offsets.
+
+- 59d8ab6: `findExceptionComments` and `cosyte-ratchet check --base` now count a `Stryker disable` directive exactly where Stryker reads one: at the start of a line comment or a block comment, naming at least one mutator Stryker knows or `all`.
+
+  They used to count the words anywhere on a line, so a comment or a string that quoted a directive, or a sentence that opened with the words, was listed as an exception to the mutation rule. A comment marker inside a string, or inside a comment already open, is now read as text. A directive in a block comment (`/* Stryker disable next-line all: reason */`) is now counted, and the list of mutators is read as Stryker reads it, up to the first character that is not a letter, comma or space: `all4` and `all, 4x` disable all mutators with no reason given, so the ratchet now asks for one.
+
 ## 0.1.19
 
 ### Patch Changes
