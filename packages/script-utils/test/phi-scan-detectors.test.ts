@@ -20,7 +20,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { exemptsMarkdown, isFictionalPhone, runPhiScan } from "../phi-scan.js";
+import { emailMatches, exemptsMarkdown, isFictionalPhone, runPhiScan } from "../phi-scan.js";
 
 const CODES = { clean: 0, hits: 1, refuse: 2 } as const;
 
@@ -919,7 +919,13 @@ describe("the email floor finds exactly the addresses it found before", () => {
   /** A generated corpus of adjacent, prefixed and suffixed addresses, one case per line. */
   function corpus(): string[] {
     const locals = ["desk", "a.b", "x_y", "q-r", "z+tag", "p%q"];
-    const domains = ["example.com", "clinic.invalid", "notarealclinic.org"];
+    const domains = [
+      "example.com",
+      "clinic.invalid",
+      "notarealclinic.org",
+      "notarealclinic.io",
+      "clinic.us",
+    ];
     const glue = ["", "+", "%", "-", ".", "_", " ", ",", ":", "(", "<"];
     const lines: string[] = [];
     for (const l of locals) {
@@ -958,6 +964,73 @@ describe("the email floor finds exactly the addresses it found before", () => {
       const path = `test/fixtures/e${String(i).padStart(4, "0")}.txt`;
       expect(counts.get(path) ?? 0, `${path}: ${line}`).toBe(expected);
     });
+  });
+
+  it("finds each address main's pattern finds, at the same offset and with the same text", () => {
+    // The corpus, then strings drawn from small alphabets of the characters an address is made of,
+    // from a fixed seed so a failure can be run again.
+    let seed = 7;
+    const next = (n: number): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed % n;
+    };
+    const drawn: string[] = [];
+    for (const alphabet of ["ab1.-@_ +%", "ab.@-", "a.@%_\n", "ab@.@.", "xy9%+.-@"]) {
+      for (let n = 0; n < 4_000; n += 1) {
+        let text = "";
+        const length = 1 + next(40);
+        for (let i = 0; i < length; i += 1) text += alphabet[next(alphabet.length)] ?? "";
+        drawn.push(text);
+      }
+    }
+    let compared = 0;
+    for (const text of [...corpus(), corpus().join("\n"), ...drawn]) {
+      const want = [...text.matchAll(MAIN_EMAIL)].map((m) => [m.index, m[0], m[1]]);
+      compared += want.length;
+      expect(
+        [...emailMatches(text)].map((m) => [m.index, m[0], m[1]]),
+        text,
+      ).toEqual(want);
+    }
+    expect(compared).toBeGreaterThan(1_000);
+  });
+
+  it("reads long runs of digits joined by dashes or dots in linear time, and finds the same addresses", () => {
+    // Each run has a word boundary at every digit. `matchAll` with `main`'s pattern read the run to
+    // its end from each of them, so this file took tens of seconds; the bound leaves a wide margin.
+    // The last run, last in the file, has no word boundary before any of its `@` signs, so a search
+    // for one must stop at each sign.
+    // The expected hits come from `main`'s pattern over the same lines with short runs, which it
+    // reads quickly: a run's length does not change which of its lines hold an address.
+    const runs = (n: number): string[] => [
+      "1-".repeat(n),
+      `${"1.".repeat(n)}@ nothing after the sign`,
+      `${"2-".repeat(n)}@notarealclinic.org`,
+      `${"3.".repeat(n)}x@notarealclinic.org-${"4-".repeat(n)}@example.com`,
+      `${"5.6-".repeat(n)}@clinic.invalid.${"7-".repeat(n)}`,
+      "-@".repeat(n),
+    ];
+    const lines = [...corpus(), ...runs(50_000)];
+    write("test/fixtures/runs.txt", `${lines.join("\n")}\n`);
+    commitAll();
+    const started = performance.now();
+    const r = run();
+    const elapsed = performance.now() - started;
+    expect(elapsed, "the scan took too long").toBeLessThan(5_000);
+    const expected = [...corpus(), ...runs(20)].flatMap((line, i) =>
+      [...line.matchAll(MAIN_EMAIL)]
+        .filter((m) => (m[1] ?? "").toLowerCase() !== "example.com")
+        .map(() => `  segment=(email) line ${String(i + 1)} (email with non-test domain)`),
+    );
+    expect(expected.length).toBeGreaterThan(100);
+    const tail = corpus().length;
+    expect(expected.slice(-3)).toEqual(
+      [3, 4, 5].map(
+        (n) => `  segment=(email) line ${String(tail + n)} (email with non-test domain)`,
+      ),
+    );
+    const found = r.out.split("\n").filter((line) => line.startsWith("  segment=(email)"));
+    expect(found).toEqual(expected);
   });
 
   it("still finds an address glued to the end of another, which a declared address does not clear", () => {

@@ -229,6 +229,80 @@ export function parseLcov(text, baseDir) {
 }
 
 /**
+ * The mutators Stryker knows, in lower case, as Stryker compares them. A directive that names none
+ * of them, nor `all`, disables nothing: Stryker warns and goes on.
+ */
+const STRYKER_MUTATORS = new Set([
+  "all",
+  "arithmeticoperator",
+  "arraydeclaration",
+  "arrowfunction",
+  "assignmentoperator",
+  "blockstatement",
+  "booleanliteral",
+  "callexpression",
+  "conditionalexpression",
+  "equalityoperator",
+  "logicaloperator",
+  "methodexpression",
+  "objectliteral",
+  "optionalchaining",
+  "regex",
+  "stringliteral",
+  "unaryoperator",
+  "updateoperator",
+]);
+
+/**
+ * Whether a directive's list of mutators names one Stryker knows, so the directive disables
+ * something. A sentence that opens with the words of a directive names none.
+ *
+ * @param {string} mutators The list, as written.
+ * @returns {boolean}
+ */
+function namesAMutator(mutators) {
+  return mutators.split(",").some((name) => STRYKER_MUTATORS.has(name.trim().toLowerCase()));
+}
+
+/**
+ * The text of each comment on a line, as Stryker reads a comment's value: after a line comment's
+ * two slashes to the end of the line, or inside a block comment's markers (to the end of the line
+ * when it does not close there). A comment marker inside a string, or inside a comment already
+ * open, is text, not a comment.
+ *
+ * A line that starts with `*` is read as the inside of a block comment, and holds none. A string is
+ * followed to its closing quote on the same line.
+ *
+ * @param {string} source One line.
+ * @returns {Generator<string>} Each comment's text, in order.
+ */
+function* commentTexts(source) {
+  if (/^\s*\*/.test(source)) return;
+  let quote = "";
+  // Stryker disable next-line EqualityOperator: equivalent, the offset past the end holds no text.
+  for (let i = 0; i < source.length; i += 1) {
+    const ch = source[i];
+    if (quote !== "") {
+      if (ch === "\\") i += 1;
+      else if (ch === quote) quote = "";
+    } else if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+    } else if (ch === "/" && source[i + 1] === "/") {
+      yield source.slice(i + 2);
+      return;
+    } else if (ch === "/" && source[i + 1] === "*") {
+      const close = source.indexOf("*/", i + 2);
+      if (close === -1) {
+        yield source.slice(i + 2);
+        return;
+      }
+      yield source.slice(i + 2, close);
+      i = close + 1;
+    }
+  }
+}
+
+/**
  * Find the inline exceptions in a source file: coverage hints (`v8 ignore`, and its `c8` and
  * `istanbul` spellings) and Stryker directives (`Stryker disable`). A reason is the text after
  * ` -- ` in a coverage hint (after the count of lines, in `next 3 -- reason`) and after `:` in a
@@ -259,19 +333,27 @@ export function findExceptionComments(text) {
         reason: reason === "" ? null : reason,
       });
     }
-    // Stryker's own reading: `Stryker disable [next-line] <mutators>[: reason]`. The prefix is
-    // matched, then the rest is split at its first colon, so no pattern can backtrack over it.
-    const prefix = /\/\/\s?Stryker disable(?: next-line)? /.exec(source);
-    if (prefix !== null) {
-      const rest = source.slice(prefix.index + prefix[0].length);
-      const colon = rest.indexOf(":");
-      const mutators = (colon === -1 ? rest : rest.slice(0, colon)).trim();
-      const reason = colon === -1 ? "" : rest.slice(colon + 1).trim();
-      if (/^[a-zA-Z, ]+$/.test(mutators)) {
+    // Stryker's own reading of a comment: `Stryker disable [next-line] <mutators>[: reason]` at
+    // its start, the mutators being the run of letters, commas and spaces that follows, and the
+    // reason what follows a colon right after that run. Stryker reads `all4` and `all, 4x` as
+    // `all` with no reason. Each part is matched without backtracking.
+    for (const comment of commentTexts(source)) {
+      const prefix = /^\s?Stryker disable(?: next-line)? /.exec(comment);
+      if (prefix === null) continue;
+      const rest = comment.slice(prefix[0].length);
+      // The pattern can match nothing, so it always matches at the start of `rest`.
+      const run = /[a-zA-Z, ]*/.exec(rest)[0];
+      const after = rest.slice(run.length);
+      const reason = after.startsWith(":") ? after.slice(1).trim() : "";
+      if (namesAMutator(run)) {
+        // The trailing commas and spaces come off one at a time: a pattern anchored at the end
+        // would be tried from every space in a long run, in time that grows with its square.
+        let list = run.trim();
+        while (list.endsWith(",")) list = list.slice(0, -1).trimEnd();
         found.push({
           line: i + 1,
           tool: "mutation",
-          directive: `disable ${mutators}`,
+          directive: `disable ${list}`,
           reason: reason === "" ? null : reason,
         });
       }

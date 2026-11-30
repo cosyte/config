@@ -403,7 +403,7 @@ describe("findExceptionComments", () => {
       "x(); // v8 ignore if -- trailing",
       "// Stryker disable next-line all : the spaced form",
       "// Stryker disable 4ll: not a mutator list",
-      "// Stryker disable all4: digits are not in a mutator name",
+      "// Stryker disable all4: Stryker reads the letters before the digit, and no reason",
       "// Stryker disable : no mutators",
     ].join("\n");
     expect(findExceptionComments(text)).toEqual([
@@ -435,6 +435,7 @@ describe("findExceptionComments", () => {
       { line: 13, tool: "mutation", directive: "disable all", reason: null },
       { line: 15, tool: "coverage", directive: "ignore if", reason: "trailing" },
       { line: 16, tool: "mutation", directive: "disable all", reason: "the spaced form" },
+      { line: 18, tool: "mutation", directive: "disable all", reason: null },
     ]);
   });
 
@@ -461,6 +462,161 @@ describe("findExceptionComments", () => {
 
   it("finds nothing in ordinary code", () => {
     expect(findExceptionComments("const ignore = 'v8 ignore next';\n// a v8 note\n")).toEqual([]);
+  });
+
+  it("reads a Stryker directive only where Stryker reads one", () => {
+    const text = [
+      "// Stryker disable comments are read by the ratchet: so this is prose",
+      "// a `// Stryker disable next-line all: quoted` in a sentence",
+      "// see // Stryker disable all: a second comment opener in the same comment",
+      " * // Stryker disable all: inside a block comment",
+      "/* a block comment // Stryker disable all: still the block comment */",
+      'const s = "// Stryker disable all: in a string";',
+      "const t = '// Stryker disable all: in a string';",
+      "const u = `// Stryker disable all: in a template`;",
+      "const v = 'a \\' // Stryker disable all: an escaped quote';",
+      "x(); // Stryker disable next-line all: after code",
+      'f("a"); // Stryker disable next-line StringLiteral: after a string',
+      "/* a note */ // Stryker disable next-line all: after a closed block comment",
+      "// Stryker disable next-line equalityoperator, notAMutator: one name Stryker knows",
+      "a / b; // Stryker disable next-line ArithmeticOperator: after a division",
+      "// Stryker disable next-line notAMutator, StringLiteral: the known name second",
+      "// Stryker disable 4x, all: digits before the name",
+      "// Stryker disable all, 4x: Stryker reads all, and no reason",
+      "*// Stryker disable all: a block comment's inside, tight",
+      "      * // Stryker disable all: a block comment's inside, indented",
+      "a ** b; // Stryker disable next-line all: after a power",
+      "/* open // Stryker disable all: an unclosed block comment",
+      "/*/ x // Stryker disable all: a block comment closed only later */",
+      "/* a */// Stryker disable all: tight after a block comment",
+      "/// Stryker disable all: a third slash",
+      "/* Stryker disable next-line all: a block comment */",
+      "/*Stryker disable StringLiteral*/ f();",
+      "x(); /* Stryker disable next-line Regex: after code, in a block comment */",
+      "/** Stryker disable all: a doc comment */",
+      "/* Stryker disable all: opened, and not closed on this line",
+      "/* a note */ /* Stryker disable next-line Regex: the second block comment */",
+      "/*  Stryker disable all: two spaces */",
+      "// Stryker disable  StringLiteral: two spaces before the list",
+      "// Stryker disable all , 4x: a space before the comma",
+      "// Stryker disable , StringLiteral: a comma first",
+    ].join("\n");
+    expect(findExceptionComments(text)).toEqual([
+      { line: 10, tool: "mutation", directive: "disable all", reason: "after code" },
+      {
+        line: 11,
+        tool: "mutation",
+        directive: "disable StringLiteral",
+        reason: "after a string",
+      },
+      {
+        line: 12,
+        tool: "mutation",
+        directive: "disable all",
+        reason: "after a closed block comment",
+      },
+      {
+        line: 13,
+        tool: "mutation",
+        directive: "disable equalityoperator, notAMutator",
+        reason: "one name Stryker knows",
+      },
+      {
+        line: 14,
+        tool: "mutation",
+        directive: "disable ArithmeticOperator",
+        reason: "after a division",
+      },
+      {
+        line: 15,
+        tool: "mutation",
+        directive: "disable notAMutator, StringLiteral",
+        reason: "the known name second",
+      },
+      { line: 17, tool: "mutation", directive: "disable all", reason: null },
+      { line: 20, tool: "mutation", directive: "disable all", reason: "after a power" },
+      {
+        line: 23,
+        tool: "mutation",
+        directive: "disable all",
+        reason: "tight after a block comment",
+      },
+      { line: 25, tool: "mutation", directive: "disable all", reason: "a block comment" },
+      { line: 26, tool: "mutation", directive: "disable StringLiteral", reason: null },
+      {
+        line: 27,
+        tool: "mutation",
+        directive: "disable Regex",
+        reason: "after code, in a block comment",
+      },
+      {
+        line: 29,
+        tool: "mutation",
+        directive: "disable all",
+        reason: "opened, and not closed on this line",
+      },
+      {
+        line: 30,
+        tool: "mutation",
+        directive: "disable Regex",
+        reason: "the second block comment",
+      },
+      {
+        line: 32,
+        tool: "mutation",
+        directive: "disable StringLiteral",
+        reason: "two spaces before the list",
+      },
+      { line: 33, tool: "mutation", directive: "disable all", reason: null },
+      {
+        line: 34,
+        tool: "mutation",
+        directive: "disable , StringLiteral",
+        reason: "a comma first",
+      },
+    ]);
+  });
+
+  it("reads a directive with a long run of spaces in its list in linear time", () => {
+    const spaces = " ".repeat(50_000);
+    const text = [
+      `// Stryker disable all,${spaces}x: a long list`,
+      `// Stryker disable all,${spaces}4: a long list cut by a digit`,
+    ].join("\n");
+    const started = performance.now();
+    const found = findExceptionComments(text);
+    expect(performance.now() - started, "the read took too long").toBeLessThan(1_000);
+    expect(found.map((f) => [f.line, f.directive.length, f.reason])).toEqual([
+      [1, "disable all,".length + spaces.length + 1, "a long list"],
+      [2, "disable all".length, null],
+    ]);
+  });
+
+  it("reads a directive naming each mutator Stryker knows, in any case", () => {
+    const names = [
+      "ArithmeticOperator",
+      "ArrayDeclaration",
+      "ArrowFunction",
+      "AssignmentOperator",
+      "BlockStatement",
+      "BooleanLiteral",
+      "CallExpression",
+      "ConditionalExpression",
+      "EqualityOperator",
+      "LogicalOperator",
+      "MethodExpression",
+      "ObjectLiteral",
+      "OptionalChaining",
+      "Regex",
+      "StringLiteral",
+      "UnaryOperator",
+      "UpdateOperator",
+      "ALL",
+    ];
+    const text = names.map((name) => `// Stryker disable next-line ${name}: a reason`).join("\n");
+    expect(findExceptionComments(text).map((found) => found.directive)).toEqual(
+      names.map((name) => `disable ${name}`),
+    );
   });
 });
 

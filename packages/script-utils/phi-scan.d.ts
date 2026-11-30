@@ -446,3 +446,10 @@ export declare function decodeSourceLiterals(text: string): string;
  * reports a phone this returns `false` for under the rule `phone`.
  */
 export declare function isFictionalPhone(value: string): boolean;
+
+/**
+ * The email matches the PHI scan's floor reads in `content`: the same matches, at the same offsets,
+ * as `content.matchAll` finds with its pattern, found in time linear in the length of `content`.
+ * Each match's `[1]` is the domain.
+ */
+export declare function emailMatches(content: string): Generator<RegExpExecArray>;

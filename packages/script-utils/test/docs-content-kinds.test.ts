@@ -214,6 +214,8 @@ describe("howto-title", () => {
         { kind: "How-to guides", page: page("read-many", "Read many fields") },
         { kind: "How-to guides", page: page("de-identify", "De-identify: a message") },
         { kind: "How-to guides", page: page("property-test", "Property-test your code") },
+        { kind: "How-to guides", page: page("destroy-a-deployment", "Destroy a deployment") },
+        { kind: "How-to guides", page: page("place-it", "Place it in your network") },
       ]),
     ).toEqual([]);
   });

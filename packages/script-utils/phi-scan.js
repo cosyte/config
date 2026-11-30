@@ -1894,7 +1894,7 @@ class PhiScan {
     // extended back over the whole run of those and word characters before it. `EMAIL desk@x`
     // then clears `desk@x` and not `%desk@x`. A lookbehind in the pattern itself was tried and
     // refused: it made the floor miss an address glued to the end of another.
-    for (const m of content.matchAll(/\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/g)) {
+    for (const m of emailMatches(content)) {
       const domain = (m[1] ?? "").toLowerCase();
       if (allow.emailDomains.has(domain)) continue;
       const address = withRunBefore(content, m.index, m[0]).toLowerCase();
@@ -2769,6 +2769,60 @@ function settleQuietly(result) {
     // A `then` that throws is the detector's code too; the result is refused whatever it did.
   }
   return true;
+}
+
+/**
+ * The floor's email matches, the same ones `content.matchAll` finds with the pattern below, found
+ * in time linear in the length of `content`.
+ *
+ * WHY NOT `matchAll`. The pattern starts at a word boundary and then reads a run of `[._%+-]` and
+ * word characters up to an `@`. A long run of digits joined by `-` or `.` has a word boundary at
+ * every digit, and `matchAll` tried each of them, read the run to its end and failed: the time
+ * grew with the square of the run's length, about four seconds for a 64 KB file.
+ *
+ * WHAT IT DOES INSTEAD, AND WHY IT FINDS THE SAME MATCHES. No character of the run is an `@`, so a
+ * match reads its local part to exactly the first `@` after its start, and that `@` alone decides
+ * whether the address after it matches. So for each `@` in turn, only the leftmost word boundary
+ * in the run just before it, at or after the end of the last match, can start a match, and the
+ * pattern is tried there once, anchored. The runs before two `@` signs never overlap, so each
+ * character is read a fixed number of times.
+ *
+ * Exported so a test can compare its matches, index and text, with `matchAll`'s.
+ *
+ * @param {string} content
+ * @returns {Generator<RegExpExecArray>}
+ */
+export function* emailMatches(content) {
+  const email = /\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/y;
+  let from = 0;
+  // The first search starts at offset 1: an `@` at offset 0 has no local part before it.
+  let at = 0;
+  for (;;) {
+    at = content.indexOf("@", Math.max(at + 1, from));
+    if (at === -1) return;
+    let start = at;
+    // `>=` would read one character of the last match back, its domain's last letter, after a
+    // letter, which is no word boundary: the match found is the same.
+    // Stryker disable next-line EqualityOperator: equivalent, as the line above says.
+    while (start > from && /[A-Za-z0-9._%+-]/.test(content.charAt(start - 1))) start -= 1;
+    while (
+      // `<=` would step once past the `@`, to where the pattern, tried there, finds what the next
+      // `@` would have found from the same start.
+      // Stryker disable next-line EqualityOperator: equivalent, as the line above says.
+      start < at &&
+      /\w/.test(content.charAt(start - 1)) === /\w/.test(content.charAt(start))
+    ) {
+      start += 1;
+    }
+    // Where the run holds no word boundary, `start` is the `@` itself, which the pattern cannot
+    // start with, so the anchored try fails there at once.
+    email.lastIndex = start;
+    const m = email.exec(content);
+    if (m !== null) {
+      yield m;
+      from = email.lastIndex;
+    }
+  }
 }
 
 /**
