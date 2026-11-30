@@ -265,6 +265,48 @@ describe("buildReference", () => {
   );
 
   it(
+    "keeps the type a @throws tag names, which TypeDoc drops by default",
+    async () => {
+      const dir = pkg({
+        "src/index.ts": [
+          "/**",
+          " * Read a count.",
+          " *",
+          " * @param raw - The text.",
+          " * @returns The count.",
+          " * @throws {RangeError} When the text is empty.",
+          " * @throws {@link TypeError} When it is not a string.",
+          " */",
+          "export function count(raw: string): number {",
+          "  return raw.length;",
+          "}",
+          "/**",
+          " * Read a code.",
+          " *",
+          " * @param raw - The text.",
+          " * @returns The code.",
+          " * @throws { Error & { code: string } } When the text names no code.",
+          " * @throws {SyntaxError}",
+          " */",
+          "export function code(raw: string): string {",
+          "  return raw;",
+          "}",
+          "",
+        ].join("\n"),
+      });
+      const page = (await buildReference(dir)).files.get("README.md") ?? "";
+      const lines = page.split("\n");
+      expect(lines).toContain("`RangeError` When the text is empty.");
+      expect(lines).toContain("`Error & { code: string }` When the text names no code.");
+      expect(lines.some((line) => line.trimEnd() === "`SyntaxError`")).toBe(true);
+      expect(page).toContain("When it is not a string.");
+      expect(page).toContain("TypeError");
+      await expect(compile(page)).resolves.toBeDefined();
+    },
+    SLOW,
+  );
+
+  it(
     "names each undocumented export once, by name, kind and file, and leaves members alone",
     async () => {
       const dir = pkg({

@@ -116,8 +116,12 @@ async function reported(options: Options): Promise<number[]> {
 }
 
 describe("@cosyte/eslint-config: jsdoc/require-example", () => {
-  it("as shipped, reports the exported function and class with no @example", async () => {
+  it("as shipped, reports every exported function and class with no @example, constants aside", async () => {
+    // An arrow function or a function expression held in an exported constant is a function, so it
+    // owes an @example too; a constant holding a value does not.
     expect(await reported(shippedOptions())).toEqual([
+      lineOf("/** An arrow function. */"),
+      lineOf("/** A function expression. */"),
       lineOf("/** A function. */"),
       lineOf("/** A class. */"),
     ]);

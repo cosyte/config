@@ -8,6 +8,8 @@
  * - **Replay.** A failure prints its seed and its path. Setting `COSYTE_PROPERTY_SEED` and
  *   `COSYTE_PROPERTY_PATH` to them (or passing `seed` and `path`) runs that one failing case
  *   again, already shrunk, so a nightly failure becomes a local one.
+ * - **Time budget.** `COSYTE_PROPERTY_SECONDS` (or `seconds`) runs cases until that much time is
+ *   spent instead of stopping at the depth, which is how a fuzz target runs at night.
  *
  * The environment wins over a runner's own options, so a deep run or a replay never needs a code
  * change. A value that is set but malformed throws rather than being ignored: a nightly job that
@@ -16,7 +18,7 @@
  * @packageDocumentation
  */
 
-import type { IProperty, Parameters as FcParameters, RunDetails } from "fast-check";
+import type { IAsyncProperty, IProperty, Parameters as FcParameters, RunDetails } from "fast-check";
 import fc from "fast-check";
 
 /** Cases per property when neither the runner's options nor the environment set a depth. */
@@ -30,6 +32,8 @@ export const PROPERTY_ENV = Object.freeze({
   seed: "COSYTE_PROPERTY_SEED",
   /** The path of the failing case, as a failure printed it; needs the seed. */
   path: "COSYTE_PROPERTY_PATH",
+  /** A time budget in whole seconds: cases run until it is spent, whatever the depth. */
+  seconds: "COSYTE_PROPERTY_SECONDS",
 } as const);
 
 /** The run options every property runner takes. */
@@ -40,13 +44,19 @@ export interface PropertyRunOptions {
   readonly seed?: number;
   /** The path of one case to replay, with its seed; `COSYTE_PROPERTY_PATH` wins. */
   readonly path?: string;
+  /**
+   * A time budget in seconds: cases run until it is spent instead of stopping at `numRuns`, and a
+   * failure still ends the run at once. `COSYTE_PROPERTY_SECONDS` wins.
+   */
+  readonly seconds?: number;
 }
 
-/** What a property run resolves to: the depth, and the seed and path when replaying. */
+/** What a property run resolves to: the depth, the seed and path when replaying, and a budget. */
 export interface ResolvedPropertyRun {
   readonly numRuns: number;
   readonly seed?: number;
   readonly path?: string;
+  readonly seconds?: number;
 }
 
 /**
@@ -105,7 +115,14 @@ export function resolvePropertyRun(
     /^\d+(?::\d+)*$/,
     "a path like 0:3:1, as a failure printed it",
   );
+  const budget = readEnv(
+    env,
+    PROPERTY_ENV.seconds,
+    /^[1-9]\d*$/,
+    "a whole number of seconds, 1 or more",
+  );
   const numRuns = runs === undefined ? (options.numRuns ?? DEFAULT_NUM_RUNS) : Number(runs);
+  const seconds = budget === undefined ? options.seconds : Number(budget);
   const resolvedSeed = seed === undefined ? options.seed : Number(seed);
   const resolvedPath = path ?? options.path;
   if (!Number.isInteger(numRuns) || numRuns < 1) {
@@ -114,10 +131,14 @@ export function resolvePropertyRun(
   if (resolvedPath !== undefined && resolvedSeed === undefined) {
     throw new RangeError(`a replay path needs its seed: set ${PROPERTY_ENV.seed} too`);
   }
+  if (seconds !== undefined && !(seconds > 0 && Number.isFinite(seconds))) {
+    throw new RangeError(`seconds must be a time budget over 0, got ${String(seconds)}`);
+  }
   return {
     numRuns,
     ...(resolvedSeed === undefined ? {} : { seed: resolvedSeed }),
     ...(resolvedPath === undefined ? {} : { path: resolvedPath }),
+    ...(seconds === undefined ? {} : { seconds }),
   };
 }
 
@@ -173,14 +194,64 @@ export function assertProperty<Ts>(
   options: PropertyRunOptions,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): void {
-  const run = resolvePropertyRun(options, env);
-  // A replay stops at the case its path names: that case is already shrunk.
-  const parameters: FcParameters<Ts> = {
+  const details = fc.check(property, checkParameters<Ts>(options, env));
+  if (!details.failed) return;
+  throw new Error(propertyFailureMessage(name, details), { cause: details.errorInstance });
+}
+
+/**
+ * The fast-check parameters a run uses: the resolved depth, seed and path, a replay stopped at the
+ * case its path names (already shrunk), and the failing check's error in the report.
+ *
+ * @internal
+ */
+function checkParameters<Ts>(
+  options: PropertyRunOptions,
+  env: Readonly<Record<string, string | undefined>>,
+): FcParameters<Ts> {
+  const { seconds, ...run } = resolvePropertyRun(options, env);
+  return {
     ...run,
+    // Under a time budget the run goes on until the budget is spent, not until the depth.
+    ...(seconds === undefined
+      ? {}
+      : { numRuns: Number.MAX_SAFE_INTEGER, interruptAfterTimeLimit: seconds * 1000 }),
     endOnFailure: run.path !== undefined,
     includeErrorInReport: true,
   };
-  const details = fc.check(property, parameters);
+}
+
+/**
+ * {@link assertProperty} for an async property (`fc.asyncProperty`): the same depth, seed and path,
+ * the same environment, and the same replayable failure, delivered as a rejection.
+ *
+ * @param name The property's name, which leads the failure message.
+ * @param property The fast-check async property.
+ * @param options Depth, seed and path; the environment wins over them.
+ * @param env The environment; defaults to `process.env`.
+ * @returns A promise that resolves once every case has passed.
+ * @throws {Error} Rejects when the property fails, with the seed and path in the message and
+ *   fast-check's error as `cause`.
+ * @throws {RangeError} Rejects before any case runs when a run option or variable is malformed.
+ * @example
+ * ```ts
+ * import fc from "fast-check";
+ * import { assertAsyncProperty } from "@cosyte/test-utils";
+ *
+ * await assertAsyncProperty(
+ *   "a delivered message is acknowledged",
+ *   fc.asyncProperty(fc.string(), async (text) => (await Promise.resolve(text)) === text),
+ *   {},
+ * );
+ * ```
+ */
+export async function assertAsyncProperty<Ts>(
+  name: string,
+  property: IAsyncProperty<Ts>,
+  options: PropertyRunOptions,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<void> {
+  const details = await fc.check(property, checkParameters<Ts>(options, env));
   if (!details.failed) return;
   throw new Error(propertyFailureMessage(name, details), { cause: details.errorInstance });
 }

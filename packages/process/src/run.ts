@@ -14,7 +14,12 @@ import {
 import { applyOverride, loadOverrides, OverrideError } from "./overrides.js";
 import { DEFAULT_OUTPUT_DIR, packDocs, PackDocsError } from "./pack-docs.js";
 import { ToolResolutionError, resolveToolBin } from "./resolve.js";
-import { syncVersion, SyncVersionError } from "./sync-version.js";
+import {
+  SOURCE_ENTRY_POINT,
+  sourceSegments,
+  syncVersion,
+  SyncVersionError,
+} from "./sync-version.js";
 import {
   BASELINE,
   DELEGATED_VERBS,
@@ -99,7 +104,7 @@ export function usageText(): string {
     "  check      verify this repo's process wiring (scripts, override file, vitest pin)",
     "",
     "Entry points (not verbs: not graded by check, not overridable):",
-    "  sync-version           sync the exported VERSION constant from package.json",
+    "  sync-version [file]    sync the exported VERSION constant from package.json",
     `  pack-docs [outputdir]  build the docs artifacts, default ${DEFAULT_OUTPUT_DIR}`,
     "",
     "Modifiers (at most one per invocation):",
@@ -182,11 +187,27 @@ function runEntryPoint(
   stderr: NodeJS.WritableStream,
 ): number {
   if (entry === "sync-version") {
-    if (args.length > 0) {
-      return fail(stderr, `sync-version takes no arguments, got ${args.join(" ")}`, true);
+    const option = args.find((arg) => arg.startsWith("-"));
+    if (option !== undefined) {
+      return fail(stderr, `sync-version takes no option, got ${option}`, true);
+    }
+    if (args.length > 1) {
+      return fail(
+        stderr,
+        `sync-version takes at most one source file, got ${args.join(" ")}`,
+        true,
+      );
+    }
+    const sourceFile = args[0] ?? SOURCE_ENTRY_POINT;
+    if (sourceSegments(sourceFile) === null) {
+      return fail(
+        stderr,
+        `sync-version: name the source file relative to the package root, inside the package, got ${sourceFile}`,
+        true,
+      );
     }
     try {
-      const result = syncVersion(cwd);
+      const result = syncVersion(cwd, sourceFile);
       stderr.write(
         result.outcome === "already-synced"
           ? `cosyte-process: sync-version: ${result.file}: already at ${result.version}, nothing written\n`

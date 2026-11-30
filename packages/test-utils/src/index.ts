@@ -49,6 +49,7 @@
  */
 
 export {
+  assertAsyncProperty,
   assertProperty,
   DEFAULT_NUM_RUNS,
   PROPERTY_ENV,
@@ -58,6 +59,11 @@ export {
   type ResolvedPropertyRun,
 } from "./property.js";
 export { roundTripProperty, type RoundTripOptions } from "./round-trip.js";
+export {
+  faithfulSerializeProperty,
+  firstDifference,
+  type FaithfulSerializeOptions,
+} from "./faithful-serialize.js";
 export {
   idempotentNormalizeProperty,
   type IdempotentNormalizeOptions,

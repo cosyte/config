@@ -18,6 +18,9 @@
   "license": "MIT",
   "author": "Cosyte <hello@cosyte.com> (https://cosyte.com)",
   "type": "module",
+  "engines": {
+    "node": ">=22.14"
+  },
   "main": "index.js",
   "types": "index.d.ts",
   "exports": {
