@@ -960,6 +960,44 @@ describe("the email floor finds exactly the addresses it found before", () => {
     });
   });
 
+  it("reads long runs of digits joined by dashes or dots in linear time, and finds the same addresses", () => {
+    // Each run has a word boundary at every digit. `matchAll` with `main`'s pattern read the run to
+    // its end from each of them, so this file took tens of seconds; the bound leaves a wide margin.
+    // The last run, last in the file, has no word boundary before any of its `@` signs, so a search
+    // for one must stop at each sign.
+    // The expected hits come from `main`'s pattern over the same lines with short runs, which it
+    // reads quickly: a run's length does not change which of its lines hold an address.
+    const runs = (n: number): string[] => [
+      "1-".repeat(n),
+      `${"1.".repeat(n)}@ nothing after the sign`,
+      `${"2-".repeat(n)}@notarealclinic.org`,
+      `${"3.".repeat(n)}x@notarealclinic.org-${"4-".repeat(n)}@example.com`,
+      `${"5.6-".repeat(n)}@clinic.invalid.${"7-".repeat(n)}`,
+      "-@".repeat(n),
+    ];
+    const lines = [...corpus(), ...runs(50_000)];
+    write("test/fixtures/runs.txt", `${lines.join("\n")}\n`);
+    commitAll();
+    const started = performance.now();
+    const r = run();
+    const elapsed = performance.now() - started;
+    expect(elapsed, "the scan took too long").toBeLessThan(5_000);
+    const expected = [...corpus(), ...runs(20)].flatMap((line, i) =>
+      [...line.matchAll(MAIN_EMAIL)]
+        .filter((m) => (m[1] ?? "").toLowerCase() !== "example.com")
+        .map(() => `  segment=(email) line ${String(i + 1)} (email with non-test domain)`),
+    );
+    expect(expected.length).toBeGreaterThan(100);
+    const tail = corpus().length;
+    expect(expected.slice(-3)).toEqual(
+      [3, 4, 5].map(
+        (n) => `  segment=(email) line ${String(tail + n)} (email with non-test domain)`,
+      ),
+    );
+    const found = r.out.split("\n").filter((line) => line.startsWith("  segment=(email)"));
+    expect(found).toEqual(expected);
+  });
+
   it("still finds an address glued to the end of another, which a declared address does not clear", () => {
     write("test/fixtures/a.txt", "contact: synthetic@example.com+zquill@notarealclinic.org\n");
     commitAll();
