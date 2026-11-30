@@ -110,7 +110,7 @@ export interface DetectContext {
    * a hit naming a bare path whose working-tree copy is clean sends a developer to the wrong file.
    */
   path: string;
-  /** The target's bytes decoded as UTF-8. */
+  /** The target's bytes decoded as UTF-8, without a leading byte order mark. */
   text: string;
   /** The target's bytes, for a byte-strict format. */
   bytes: Buffer;
@@ -178,7 +178,11 @@ export interface PhiFinding {
 export interface PhiDetectorInput {
   /** The file's repo-relative path. The report adds any origin label itself. */
   readonly path: string;
-  /** The bytes decoded as UTF-8. For a JavaScript or TypeScript source, called again on the decoded view. */
+  /**
+   * The bytes decoded as UTF-8, without a leading byte order mark, so a header at the start of the
+   * file is the first character. For a JavaScript or TypeScript source, called again on the decoded
+   * view.
+   */
   readonly text: string;
   /** The bytes, for a byte-strict or binary format. */
   readonly bytes: Buffer;

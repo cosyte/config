@@ -1837,7 +1837,12 @@ class PhiScan {
         err !== null && typeof err === "object" && "code" in err ? String(err.code) : undefined,
       );
     }
-    const text = buf.toString("utf8");
+    // A LEADING BYTE ORDER MARK IS DROPPED FROM THE TEXT, as a WHATWG UTF-8 decoder drops it. It
+    // is the encoding's signature, not the document's first character, and a detector that looks
+    // for its header at the start of the text (`MSH`, `ISA`, `H|`) read past a file that began with
+    // one and skipped every field after it. `bytes` is handed over untouched.
+    const decodedText = buf.toString("utf8");
+    const text = decodedText.startsWith("﻿") ? decodedText.slice(1) : decodedText;
     // Scope is decided on the target's own path; only the REPORTED locus carries the origin label,
     // so a labelled target is never a differently-scoped one.
     const locus = target.origin === undefined ? target.path : `${target.path} (${target.origin})`;

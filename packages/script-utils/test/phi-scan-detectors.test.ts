@@ -1042,3 +1042,69 @@ describe("a legacy detect written as an async function cannot reach the output w
     }
   });
 });
+
+describe("a leading byte order mark does not hide a file's header from a detector", () => {
+  /**
+   * A detector shaped like a format library's: it reads nothing unless the file opens with its
+   * header segment, and then reports the patient name field. A file whose first bytes are a UTF-8
+   * byte order mark used to reach it with the mark as the first character of `text`, so the
+   * header test failed and every field after it went unread.
+   */
+  const headerFirst: Detector = {
+    name: "header-first",
+    places: ["PID-5"],
+    detect: ({ text }) => {
+      const segments = text.split(/\r\n|\r|\n/);
+      if (!(segments[0] ?? "").startsWith("MSH|")) return [];
+      const pid = segments.findIndex((s) => s.startsWith("PID|"));
+      return pid < 0 ? [] : [{ place: "PID-5", rule: "name", line: pid + 1 }];
+    },
+  };
+  const MESSAGE = "MSH|^~\\&|APP|FAC\rPID|1||ID1||Zzinvented^Probe\r";
+
+  it("hands every detector the text without the mark, and the bytes with it", () => {
+    write("test/fixtures/record.txt", `﻿${MESSAGE}`);
+    commitAll();
+    let first: number | undefined;
+    let legacyFirst: string | undefined;
+    const bytesSeen: number[] = [];
+    const r = run({
+      detectors: [
+        headerFirst,
+        {
+          name: "bytes-probe",
+          places: ["PID-5"],
+          detect: ({ path, bytes }) => {
+            if (path === "test/fixtures/record.txt") bytesSeen.push(...bytes.subarray(0, 3));
+            return [];
+          },
+        },
+      ],
+      detect: (ctx) => {
+        if (ctx.path === "test/fixtures/record.txt") {
+          first = ctx.text.charCodeAt(0);
+          legacyFirst = ctx.text.slice(0, 3);
+        }
+      },
+    });
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain(
+      "HIT: test/fixtures/record.txt\n  segment=PID-5 line 2 (person name not declared synthetic",
+    );
+    expect(r.out).not.toContain("Zzinvented");
+    expect(first).toBe("M".charCodeAt(0));
+    expect(legacyFirst).toBe("MSH");
+    expect(bytesSeen).toEqual([0xef, 0xbb, 0xbf]);
+  });
+
+  it("reads the same file without a mark the same way, and drops only one mark", () => {
+    write("test/fixtures/record.txt", MESSAGE);
+    write("test/fixtures/twice.txt", `﻿﻿${MESSAGE}`);
+    commitAll();
+    const r = run({ detectors: [headerFirst] });
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("HIT: test/fixtures/record.txt\n  segment=PID-5 line 2");
+    // A second mark is a character of the document, not the encoding's signature.
+    expect(r.out).not.toContain("twice.txt");
+  });
+});
