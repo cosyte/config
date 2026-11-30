@@ -2363,14 +2363,17 @@ class PhiScan {
     }
 
     if (hits.length > 0) return EXIT_HITS;
-    // THE CLEAN LINE CARRIES THE SUBTRACTION (AC-13). A reader watching stdout alone must not be
-    // able to take an unqualified OK from a sweep that skipped a file: the skip is on stderr, and
-    // stderr is where a CI log buries it. The unqualified line is byte-for-byte what it was when
-    // nothing was skipped, so a consumer matching it exactly still matches.
+    // THE CLEAN LINE SAYS HOW MANY FILES IT VOUCHES FOR, AND CARRIES THE SUBTRACTION (AC-13). The
+    // count is of distinct paths whose bytes were actually read, from `read` and never from the
+    // enumeration, so it is evidence of observation: an OK over no files reads differently from an
+    // OK over a corpus, which a bare OK did not show. A reader watching stdout alone must not be
+    // able to take an unqualified OK from a sweep that skipped a file either: the skip is on stderr,
+    // and stderr is where a CI log buries it.
+    const scanned = `${String(read.size)} file(s) scanned`;
     process.stdout.write(
       skipped.size > 0
-        ? `[phi-scan] OK: no hits (${String(skipped.size)} untracked file(s) skipped, see stderr)\n`
-        : "[phi-scan] OK: no hits\n",
+        ? `[phi-scan] OK: no hits (${scanned}, ${String(skipped.size)} untracked file(s) skipped, see stderr)\n`
+        : `[phi-scan] OK: no hits (${scanned})\n`,
     );
     return EXIT_CLEAN;
   }

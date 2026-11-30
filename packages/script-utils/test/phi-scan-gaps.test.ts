@@ -341,7 +341,7 @@ describe("AC-1 to AC-4: a root is credited by what the walk read, never by the i
     write("src/index.ts", "export const x = 2;\n");
     const clean = run(roots);
     expect(clean.code, clean.err).toBe(0);
-    expect(clean.out).toBe("[phi-scan] OK: no hits\n");
+    expect(clean.out).toBe("[phi-scan] OK: no hits (4 file(s) scanned)\n");
     expect(clean.err).not.toContain("observed no files");
 
     // The same shape with the identifier in the index bytes and a clean decoy on disk.
@@ -455,17 +455,32 @@ describe("AC-13: an untracked file gone by read time is SKIPPED, and the clean l
       },
     });
     expect(r.code, r.err).toBe(0);
-    expect(r.out).toBe("[phi-scan] OK: no hits (1 untracked file(s) skipped, see stderr)\n");
+    expect(r.out).toBe(
+      "[phi-scan] OK: no hits (3 file(s) scanned, 1 untracked file(s) skipped, see stderr)\n",
+    );
     expect(r.err).toContain("skipped 1 untracked file(s) gone between enumeration and read");
     expect(r.err).toContain("z-vanishes.txt");
   });
 
-  it("AC-13: and the unqualified line is byte-identical when nothing was skipped", () => {
-    // The subtraction is visible exactly when there is one. A consumer matching the plain line
-    // still matches it, which is what keeps this a qualification rather than a new format.
+  it("AC-13: and the line names no subtraction when nothing was skipped", () => {
+    // The subtraction is visible exactly when there is one.
     write("a-first.txt", "nothing to see\n");
     commitAll();
-    expect(run().out).toBe("[phi-scan] OK: no hits\n");
+    expect(run().out).toBe("[phi-scan] OK: no hits (3 file(s) scanned)\n");
+  });
+
+  it("the clean line counts the files actually read, on every route, and says so when it is none", () => {
+    // A bare OK could not be told apart from an OK over nothing. The count is of distinct paths
+    // whose bytes were read, so a path the walk and the index both read counts once.
+    write("a-first.txt", "nothing to see\n");
+    write("b-second.txt", "nothing to see\n");
+    commitAll();
+    write("b-second.txt", "nothing to see either\n");
+    expect(run().out).toBe("[phi-scan] OK: no hits (4 file(s) scanned)\n");
+    expect(run({ argv: ["a-first.txt"] }).out).toBe("[phi-scan] OK: no hits (1 file(s) scanned)\n");
+    expect(run({ argv: ["--staged"] }).out).toBe("[phi-scan] OK: no hits (0 file(s) scanned)\n");
+    git(["add", "b-second.txt"]);
+    expect(run({ argv: ["--staged"] }).out).toBe("[phi-scan] OK: no hits (1 file(s) scanned)\n");
   });
 
   it("AC-13: a TRACKED vanish, a non-ENOENT failure and a path that came BACK all refuse", () => {
