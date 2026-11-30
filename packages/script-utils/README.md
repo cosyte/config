@@ -403,8 +403,8 @@ cosyte-ratchet raise                                     # move floors up to wha
 `check` prints each metric, its floor and its gap to 100, and exits 1 on any drop. With `--base` it
 also holds the change's own code to 100: every changed line coverage counts must have run, and
 every mutant in changed code must be killed, unless an inline comment names its reason
-(`/* v8 ignore next -- reason */` for coverage, `// Stryker disable next-line all: reason` for a
-mutant). It lists every exception it finds in changed code, so the pull request can carry the list,
+(`/* v8 ignore next -- reason */` or `/* v8 ignore next 3 -- reason */` for coverage,
+`// Stryker disable next-line all: reason` for a mutant). It lists every exception it finds in changed code, so the pull request can carry the list,
 and an exception with no reason fails. With `--base` it also reads the floor file as it was at the
 merge base and exits 1 when the change lowered any floor in it or removed one; raising a floor or
 adding one passes. `raise` never lowers a floor. Exit 2 means an input could not be read: the floor

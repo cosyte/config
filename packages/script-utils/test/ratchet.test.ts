@@ -438,6 +438,27 @@ describe("findExceptionComments", () => {
     ]);
   });
 
+  it("reads the reason after a counted `next` hint, the count being no part of it", () => {
+    const text = [
+      "/* v8 ignore next 3 -- a platform branch */",
+      "/* c8 ignore next 2 */",
+      "/* istanbul ignore next 10--tight */",
+      "/* v8 ignore next 3x -- a count is digits alone */",
+      "/* v8 ignore next 3 because -- not a reason */",
+      "/* v8 ignore next  12  -- spaced */",
+      "/* v8 ignore next 3-- no space */",
+    ].join("\n");
+    expect(findExceptionComments(text)).toEqual([
+      { line: 1, tool: "coverage", directive: "ignore next", reason: "a platform branch" },
+      { line: 2, tool: "coverage", directive: "ignore next", reason: null },
+      { line: 3, tool: "coverage", directive: "ignore next", reason: "tight" },
+      { line: 4, tool: "coverage", directive: "ignore next", reason: null },
+      { line: 5, tool: "coverage", directive: "ignore next", reason: null },
+      { line: 6, tool: "coverage", directive: "ignore next", reason: "spaced" },
+      { line: 7, tool: "coverage", directive: "ignore next", reason: "no space" },
+    ]);
+  });
+
   it("finds nothing in ordinary code", () => {
     expect(findExceptionComments("const ignore = 'v8 ignore next';\n// a v8 note\n")).toEqual([]);
   });
