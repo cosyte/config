@@ -968,8 +968,15 @@ fi
 # second copy of whatever else that line held, in a log that was never meant to hold it. The
 # scans below run grep with -o, so each match is the banned form alone, and drop that too.
 fail_with_hits() {
-  local what="$1" hits="$2"
-  echo "$hits" >&2
+  local what="$1" hits="$2" place previous=''
+  # One line per place: a line holding several dashes is one place. The hit lists keep one entry
+  # per occurrence until here, because an exempt place sets aside exactly one of them.
+  while IFS= read -r place; do
+    if [ "$place" != "$previous" ]; then
+      printf '%s\n' "$place" >&2
+    fi
+    previous=$place
+  done <<< "$hits"
   echo "" >&2
   echo "ERROR: check-no-emdash - em or en dash (U+2014 or U+2013, or an encoded form) found in ${what}." >&2
   echo "       We never use em or en dashes (founder directive; 06-brand/voice-and-tone.md)." >&2

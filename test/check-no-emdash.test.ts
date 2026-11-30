@@ -226,6 +226,18 @@ describe("[brand] every banned form is refused, for the em dash and the en dash 
     }
   }, 120_000);
 
+  it("[brand] names a line with several dashes once, in a file and on stdin", () => {
+    const dash = String.fromCharCode(0x2014);
+    const line = `a ${dash} b ${dash} c ${dash} d\n`;
+    const repo = makeRepo({ "two.md": `clean\n${line}` });
+    const files = runGate(repo);
+    expect(files.code).toBe(1);
+    expect(files.stderr.match(/^two\.md:2$/gm)).toHaveLength(1);
+    const stdin = runGate(repo, ["--stdin", "the PR text"], GATE, line);
+    expect(stdin.code).toBe(1);
+    expect(stdin.stderr.match(/^the PR text:1$/gm)).toHaveLength(1);
+  });
+
   it("[brand] passes the near misses the lookaheads keep out", () => {
     for (const miss of NEAR_MISSES) {
       const repo = makeRepo({ "a.txt": `see ${miss} here\n` });
