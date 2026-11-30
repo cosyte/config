@@ -462,6 +462,102 @@ describe("findExceptionComments", () => {
   it("finds nothing in ordinary code", () => {
     expect(findExceptionComments("const ignore = 'v8 ignore next';\n// a v8 note\n")).toEqual([]);
   });
+
+  it("reads a Stryker directive only where Stryker reads one", () => {
+    const text = [
+      "// Stryker disable comments are read by the ratchet: so this is prose",
+      "// a `// Stryker disable next-line all: quoted` in a sentence",
+      "// see // Stryker disable all: a second comment opener in the same comment",
+      " * // Stryker disable all: inside a block comment",
+      "/* a block comment // Stryker disable all: still the block comment */",
+      'const s = "// Stryker disable all: in a string";',
+      "const t = '// Stryker disable all: in a string';",
+      "const u = `// Stryker disable all: in a template`;",
+      "const v = 'a \\' // Stryker disable all: an escaped quote';",
+      "x(); // Stryker disable next-line all: after code",
+      'f("a"); // Stryker disable next-line StringLiteral: after a string',
+      "/* a note */ // Stryker disable next-line all: after a closed block comment",
+      "// Stryker disable next-line equalityoperator, notAMutator: one name Stryker knows",
+      "a / b; // Stryker disable next-line ArithmeticOperator: after a division",
+      "// Stryker disable next-line notAMutator, StringLiteral: the known name second",
+      "// Stryker disable 4x, all: digits before the name",
+      "// Stryker disable all, 4x: digits after the name",
+      "*// Stryker disable all: a block comment's inside, tight",
+      "      * // Stryker disable all: a block comment's inside, indented",
+      "a ** b; // Stryker disable next-line all: after a power",
+      "/* open // Stryker disable all: an unclosed block comment",
+      "/*/ x // Stryker disable all: a block comment closed only later */",
+      "/* a */// Stryker disable all: tight after a block comment",
+      "/// Stryker disable all: a third slash",
+    ].join("\n");
+    expect(findExceptionComments(text)).toEqual([
+      { line: 10, tool: "mutation", directive: "disable all", reason: "after code" },
+      {
+        line: 11,
+        tool: "mutation",
+        directive: "disable StringLiteral",
+        reason: "after a string",
+      },
+      {
+        line: 12,
+        tool: "mutation",
+        directive: "disable all",
+        reason: "after a closed block comment",
+      },
+      {
+        line: 13,
+        tool: "mutation",
+        directive: "disable equalityoperator, notAMutator",
+        reason: "one name Stryker knows",
+      },
+      {
+        line: 14,
+        tool: "mutation",
+        directive: "disable ArithmeticOperator",
+        reason: "after a division",
+      },
+      {
+        line: 15,
+        tool: "mutation",
+        directive: "disable notAMutator, StringLiteral",
+        reason: "the known name second",
+      },
+      { line: 20, tool: "mutation", directive: "disable all", reason: "after a power" },
+      {
+        line: 23,
+        tool: "mutation",
+        directive: "disable all",
+        reason: "tight after a block comment",
+      },
+    ]);
+  });
+
+  it("reads a directive naming each mutator Stryker knows, in any case", () => {
+    const names = [
+      "ArithmeticOperator",
+      "ArrayDeclaration",
+      "ArrowFunction",
+      "AssignmentOperator",
+      "BlockStatement",
+      "BooleanLiteral",
+      "CallExpression",
+      "ConditionalExpression",
+      "EqualityOperator",
+      "LogicalOperator",
+      "MethodExpression",
+      "ObjectLiteral",
+      "OptionalChaining",
+      "Regex",
+      "StringLiteral",
+      "UnaryOperator",
+      "UpdateOperator",
+      "ALL",
+    ];
+    const text = names.map((name) => `// Stryker disable next-line ${name}: a reason`).join("\n");
+    expect(findExceptionComments(text).map((found) => found.directive)).toEqual(
+      names.map((name) => `disable ${name}`),
+    );
+  });
 });
 
 describe("hintRange", () => {
