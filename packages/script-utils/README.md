@@ -295,6 +295,8 @@ bash node_modules/@cosyte/script-utils/check-no-emdash.sh --self-id
 Exit 0 means the mode completed and found nothing banned. Exit 1 means anything else: a banned form
 was found, an input could not be read, an input was not scanned, a declaration was unusable, or an
 argument was not recognized. There is no third code. Hits and diagnostics go to stderr in every mode.
+A hit names its place and nothing else: `path:line` for a tracked file, `LABEL:line` for `--stdin`,
+and the path for a file name. The text of the matched line is never printed.
 
 `--self-id` prints the sha256 of the copy that is executing, so a repository can prove it is running
 these bytes rather than a fork of them. `--list-scanned` prints the NUL-separated, repo-root-relative

@@ -83,7 +83,8 @@
 # call is tested and refused BY NAME, and the EXIT trap reduces any status that is neither
 # 0 nor 1 to 1 and says which one it reduced.
 #
-# Hits and diagnostics go to STDERR in every mode. STDOUT carries the human OK line in
+# Hits and diagnostics go to STDERR in every mode, and a hit is its PLACE alone (`path:line`,
+# `LABEL:line`, or a file name): see fail_with_hits. STDOUT carries the human OK line in
 # the two SCANNING modes and the machine output in the two REPORTING modes, never both
 # in one mode: `--list-scanned` is piped into a comparison and `--self-id` into a digest
 # equality, and a progress line on either would corrupt the thing reading it.
@@ -893,6 +894,11 @@ if [ "$MODE" = files ] || [ "$MODE" = stdin ]; then
   fi
 fi
 
+# A HIT NAMES THE PLACE, NEVER THE TEXT. Each line of "$2" is a place: `path:line` for a file,
+# `LABEL:line` for stdin, or a tracked file's name (which is its own place). Nothing from the
+# matched line itself reaches the report: a report about a finding that quotes the line is a
+# second copy of whatever else that line held, in a log that was never meant to hold it. The
+# scans below run grep with -o, so each match is the banned form alone, and drop that too.
 fail_with_hits() {
   local what="$1" hits="$2"
   echo "$hits" >&2
@@ -952,9 +958,18 @@ if [ "$MODE" = stdin ]; then
     echo "       report green from a scan that read nothing." >&2
     exit 1
   fi
-  HITS=$(grep -nP -e "$PATTERN" -- "$STDINBUF" 2>> "$ERRLOG" || true)
+  HITS=$(grep -n -o -P -e "$PATTERN" -- "$STDINBUF" 2>> "$ERRLOG" || true)
   refuse_if_incomplete
-  [ -n "$HITS" ] && fail_with_hits "$LABEL" "$HITS"
+  if [ -n "$HITS" ]; then
+    # `N:<form>` per match; the place is the label and N.
+    places=''
+    while IFS= read -r hit; do
+      [ -n "$hit" ] || continue
+      places="${places:+${places}
+}${LABEL}:${hit%%:*}"
+    done <<< "$HITS"
+    fail_with_hits "$LABEL" "$places"
+  fi
   echo "check-no-emdash: OK (no em or en dashes in ${LABEL})"
   exit 0
 fi
@@ -1061,9 +1076,23 @@ fi
 NAME_HITS=$(grep -z -a -P -e "$PATTERN" < "$NAMELIST" 2>> "$ERRLOG" | tr '\0' '\n' || true)
 refuse_if_incomplete
 
-HITS=$(xargs -0 -r grep -H -nP -e "$PATTERN" -- < "$SCANLIST" 2>> "$ERRLOG" || true)
+HITS=$(xargs -0 -r grep -H -n -o -P -e "$PATTERN" -- < "$SCANLIST" 2>> "$ERRLOG" || true)
 
 refuse_if_incomplete
+
+# Each hit is `./path:N:<form>`, one per match. No banned form holds a colon, so the text after
+# the last colon is the form, and what is left is the place. The `./` is grep's, not the path's.
+place_of() {
+  local hit="${1%:*}"
+  printf '%s' "${hit#./}"
+}
+PLACES=''
+while IFS= read -r hit; do
+  [ -n "$hit" ] || continue
+  PLACES="${PLACES:+${PLACES}
+}$(place_of "$hit")"
+done <<< "$HITS"
+HITS=$PLACES
 
 # The files with a declared boundary. Every hit is found with the full pattern first, so
 # the line numbers are the file's own; a hit above the boundary line stands, and a hit at
@@ -1073,7 +1102,7 @@ for i in "${!BOUND_PATH[@]}"; do
   b_path=${BOUND_PATH[$i]}
   b_line=${BOUND_LINE[$i]}
   b_mode=${BOUND_MODE[$i]}
-  b_hits=$(grep -H -nP -e "$PATTERN" -- "./${b_path}" 2>> "$ERRLOG" || true)
+  b_hits=$(grep -H -n -o -P -e "$PATTERN" -- "./${b_path}" 2>> "$ERRLOG" || true)
   refuse_if_incomplete
   while IFS= read -r hit; do
     [ -n "$hit" ] || continue
@@ -1087,7 +1116,7 @@ for i in "${!BOUND_PATH[@]}"; do
     fi
     if [ "$keep" -eq 1 ]; then
       HITS="${HITS:+${HITS}
-}${hit}"
+}$(place_of "$hit")"
     fi
   done <<< "$b_hits"
   if [ "$b_mode" = em-only ]; then

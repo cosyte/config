@@ -192,23 +192,36 @@ describe("[brand] every banned form is refused, for the em dash and the en dash 
     for (const form of BANNED_FORMS) expect(form.text.length, form.name).toBeGreaterThan(0);
   });
 
-  it("[brand] refuses each form in a tracked file, at exit 1, naming the file", () => {
+  it("[brand] refuses each form in a tracked file, at exit 1, naming the place and not the text", () => {
     for (const form of BANNED_FORMS) {
-      const repo = makeRepo({ "clean.txt": "hello\n", "docs/page.md": `a ${form.text} b\n` });
+      const repo = makeRepo({
+        "clean.txt": "hello\n",
+        "docs/page.md": `first\nzebra ${form.text} quokka\n`,
+      });
       const run = runGate(repo);
       expect(run.code, `${form.name} passed the file scan`).toBe(1);
-      expect(run.stderr, form.name).toContain("docs/page.md:1:");
+      // The hit is the path and the line number, alone on its line. Nothing else on the matched
+      // line reaches the report: a gate names the place, never the text it matched.
+      expect(run.stderr, form.name).toMatch(/^docs\/page\.md:2$/m);
+      expect(run.stderr, form.name).not.toContain("zebra");
+      expect(run.stderr, form.name).not.toContain("quokka");
+      expect(run.stderr, form.name).not.toContain(form.text.trim());
       expect(run.stderr, form.name).toContain("em or en dash");
       expect(run.stdout.length, form.name).toBe(0);
     }
   }, 120_000);
 
-  it("[brand] refuses each form on stdin, at exit 1, naming the label", () => {
+  it("[brand] refuses each form on stdin, at exit 1, naming the label and line, not the text", () => {
     for (const form of BANNED_FORMS) {
       const repo = makeRepo({ "a.txt": "hello\n" });
-      const run = runGate(repo, ["--stdin", "the PR text"], GATE, `title ${form.text} here\n`);
+      const input = `a title\n\nwalrus ${form.text} narwhal\n`;
+      const run = runGate(repo, ["--stdin", "the PR text"], GATE, input);
       expect(run.code, `${form.name} passed the stdin scan`).toBe(1);
       expect(run.stderr, form.name).toContain("found in the PR text");
+      expect(run.stderr, form.name).toMatch(/^the PR text:3$/m);
+      expect(run.stderr, form.name).not.toContain("walrus");
+      expect(run.stderr, form.name).not.toContain("narwhal");
+      expect(run.stderr, form.name).not.toContain(form.text.trim());
       expect(run.stdout.length, form.name).toBe(0);
     }
   }, 120_000);
@@ -561,7 +574,7 @@ describe("[brand] a declared CHANGELOG boundary", () => {
         repoWith("clean", `a pause ${form.text} here`, `CHANGELOG.md em-only below ${BOUNDARY}`),
       );
       expect(run.code, `${form.name} below an em-only boundary`).toBe(1);
-      expect(run.stderr, form.name).toContain("CHANGELOG.md:11:");
+      expect(run.stderr, form.name).toMatch(/^CHANGELOG\.md:11$/m);
     }
   }, 120_000);
 
@@ -572,7 +585,7 @@ describe("[brand] a declared CHANGELOG boundary", () => {
           repoWith(`new ${form.text} entry`, "old", `CHANGELOG.md ${mode} below ${BOUNDARY}`),
         );
         expect(run.code, `${form.name} above a ${mode} boundary`).toBe(1);
-        expect(run.stderr, form.name).toContain("CHANGELOG.md:5:");
+        expect(run.stderr, form.name).toMatch(/^CHANGELOG\.md:5$/m);
       }
     }
   }, 120_000);
@@ -594,7 +607,7 @@ describe("[brand] a declared CHANGELOG boundary", () => {
       makeRepo({ "CHANGELOG.md": changelog("clean", `range ${EN_FORMS[0]!.text}`) }),
     );
     expect(run.code).toBe(1);
-    expect(run.stderr).toContain("CHANGELOG.md:11:");
+    expect(run.stderr).toMatch(/^CHANGELOG\.md:11$/m);
   });
 
   it("refuses a boundary line the file does not carry, so a lost heading fails closed", () => {
