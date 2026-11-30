@@ -306,12 +306,21 @@ describe("the example rules", () => {
     ]);
   });
 
+  it("reads a page with a long run of blank lines in linear time", () => {
+    const blank = page("example-overview", "The examples", `${" \n".repeat(50_000)}Text.\n`);
+    const started = performance.now();
+    expect(check([blank], [])).toEqual([]);
+    expect(performance.now() - started, "the check took too long").toBeLessThan(1_000);
+  });
+
   it.each([
     ["a fence", "Run it:\n\n```bash\nnpm start\n```\n"],
     ["a tilde fence", "~~~ts\nrun();\n~~~\n"],
     ["a fence in a list item", "- Run it:\n\n      ```bash\n      npm start\n      ```\n"],
     ["a Code heading", `${CODE_HEADING}\n\nThe code.\n`],
     ["a Code heading on its last line", `Intro.\n\n${CODE_HEADING}`],
+    ["a Code heading with a CR LF ending", `Intro.\r\n${CODE_HEADING}\r\nThe code.\r\n`],
+    ["a fence indented by a tab", "Run it:\n\n\t```bash\n\tnpm start\n\t```\n"],
     ["an HTML code block", "<pre>npm start</pre>\n"],
     ["a code component", '<CodeBlock language="ts">run()</CodeBlock>\n'],
   ])("still fails a page with no example that carries %s", (_, body) => {

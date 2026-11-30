@@ -1391,7 +1391,12 @@ function checkExamples(pages, kinds, examples, add, folders) {
  * @returns {boolean} True when the page carries code.
  */
 function carriesCode(text) {
-  return /^\s*(?:`{3,}|~{3,}|## Code\s*$)|<(?:pre|code|CodeBlock)\b/im.test(text);
+  // Read a line at a time: over the whole page, a pattern that opens each line with `\s*` reads
+  // on across the blank lines after it, in time that grows with the square of their number.
+  return (
+    text.split("\n").some((line) => /^\s*(?:`{3,}|~{3,}|## Code\s*$)/.test(line)) ||
+    /<(?:pre|code|CodeBlock)\b/i.test(text)
+  );
 }
 
 /**
