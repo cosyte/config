@@ -40,7 +40,18 @@
 // repository reads its own `node_modules` copy of this file only if it is not gitignored, and a
 // diagnostic ABOUT a PHI leak is itself a PHI surface. Describe the shape; never write one down.
 
-import { readFileSync, statSync, lstatSync, existsSync, readdirSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { basename, join, resolve, relative, sep, isAbsolute } from "node:path";
@@ -578,6 +589,9 @@ class PhiScan {
     /** Reported loci whose bytes came from the index, for the report's per-origin footer. */
     /** @type {Set<string>} */
     this.indexLoci = new Set();
+    /** Each file the walk listed, and the `lstat` it was listed under, so its read is pinned to it. */
+    /** @type {Map<string, import("node:fs").BigIntStats | string>} */
+    this.listed = new Map();
   }
 
   // -------------------------------------------------------------------------
@@ -1171,7 +1185,10 @@ class PhiScan {
       if (stats === null) continue; // A missing root, skipped. See the docblock above.
       if (stats.isDirectory()) rootDirs.push(abs);
       else if (stats.isFile()) {
-        if (this.cfg.isWalkReadable(this.normalizePath(abs))) files.push(abs);
+        if (this.cfg.isWalkReadable(this.normalizePath(abs))) {
+          files.push(abs);
+          this.listed.set(abs, lstatPin(abs));
+        }
       } else {
         unscannable.push({ path: this.normalizePath(abs), kind: statsKind(stats) });
       }
@@ -1213,6 +1230,8 @@ class PhiScan {
             // evidence at all about what is on the other side.
             if (!this.cfg.isWalkReadable(this.normalizePath(full))) continue;
             files.push(full);
+            // What the read is pinned to: the file as listed, so a link swapped in later is refused.
+            this.listed.set(full, lstatPin(full));
           } else {
             unscannable.push({ path: this.normalizePath(full), kind: direntKind(e) });
           }
@@ -1350,7 +1369,10 @@ class PhiScan {
     const targets = files
       .map((abs) => ({ abs, rel: this.normalizePath(abs) }))
       .filter(({ rel }) => !ignored.has(rel) && !this.cfg.excludedPaths.has(rel))
-      .map(({ abs, rel }) => ({ path: rel, read: () => readFileSync(abs) }));
+      .map(({ abs, rel }) => ({
+        path: rel,
+        read: () => readPinned(abs, this.listed.get(abs)),
+      }));
     return { targets, index: listed.entries, indexRefusals };
   }
 
@@ -1391,27 +1413,57 @@ class PhiScan {
    * on disk names the bare path, and a hit only in the index names `(git index; the working tree
    * differs)`.
    *
-   * ONLY A REGULAR FILE IS READ, AND NOTHING ELSE CHANGES. A path that is missing on disk, occupied
-   * by a directory, or is or passes through a symbolic link is not read here; the union reads the
-   * bytes git carries at it, labelled `(git index)`, exactly as before, and a tracked link is
-   * refused by the index route on its own mode. A file read here is outside the walk, so it never
-   * credits a scan root.
+   * WHAT IS ON DISK AT SUCH A PATH IS HELD TO WHAT THE WALK HOLDS AN ENTRY UNDER A ROOT TO. Only a
+   * path git carries and the filesystem says is MISSING (`ENOENT`, or `ENOTDIR` for a component
+   * that is a file) falls back to
+   * the bytes git carries, labelled `(git index)`. A path that is, or passes through, a symbolic
+   * link, one a directory, a FIFO or any other kind occupies, and one whose `lstat` fails for any
+   * other reason (an unsearchable directory answers `EACCES`) is REFUSED, naming the path and its
+   * kind or errno, never a link's target: read from the index alone, each of these reported clean
+   * over whatever the working tree holds. The file is read pinned to what was checked, so a link
+   * swapped in after the check is refused rather than read. A file read here is outside the walk,
+   * so it never credits a scan root.
    *
    * @param {Map<string, import("./phi-scan.js").IndexEntry>} index
-   * @param {Set<string>} walked The repo-relative paths the walk listed.
-   * @returns {import("./phi-scan.js").Target[]}
+   * @returns {{ targets: import("./phi-scan.js").Target[], refusal: string | null }}
    */
-  buildTargetsForTrackedOnDisk(index, walked) {
+  buildTargetsForTrackedOnDisk(index) {
     /** @type {import("./phi-scan.js").Target[]} */
     const targets = [];
+    /** @type {Map<string, string>} */
+    const refused = new Map();
     for (const path of this.unionCandidatePaths(index)) {
-      if (walked.has(path)) continue;
-      if (linkOnPath(this.cfg.repoRoot, path) !== null) continue;
+      // Under a root the walk has already met whatever is on disk, and settled it there: a link or
+      // a FIFO is refused, and a directory is descended while the union reads the bytes git carries.
+      if (this.isUnderScanRoot(path)) continue;
+      const linked = linkOnPath(this.cfg.repoRoot, path);
+      if (linked !== null) {
+        refused.set(linked, "a symbolic link");
+        continue;
+      }
       const abs = this.absolutePath(path);
-      if (!lstatOrNull(abs)?.isFile()) continue;
-      targets.push({ path, read: () => readFileSync(abs) });
+      const stats = lstatPin(abs);
+      if (typeof stats === "string") {
+        // MISSING IS ONE OF TWO ANSWERS: no entry at the path (`ENOENT`), or a component of it
+        // that is a file rather than a directory (`ENOTDIR`), so nothing can be at the path. Every
+        // other errno says there may be bytes there this run could not reach.
+        if (stats !== "ENOENT" && stats !== "ENOTDIR") refused.set(path, stats);
+      } else if (stats.isFile()) targets.push({ path, read: () => readPinned(abs, stats) });
+      else refused.set(path, statsKind(stats));
     }
-    return targets;
+    // In the index's own order, which is git's sorted order, so a refusal reads the same twice.
+    const refusal = this.unscannableMessage(
+      [...refused].map(([path, kind]) => ({ path, kind })),
+      "A tracked path outside every scan root is read from disk as well as from the bytes git " +
+        "carries, and what is on disk here is not a regular file this run can read, so neither " +
+        "copy can stand for the other.",
+      "Restore the file git tracks there, or make it readable, then re-run.",
+      {
+        one: "tracked path outside every scan root is not a readable regular file",
+        many: "tracked paths outside every scan root are not readable regular files",
+      },
+    );
+    return { targets, refusal };
   }
 
   /**
@@ -1482,7 +1534,8 @@ class PhiScan {
       const abs = isAbsolute(p) ? p : resolve(this.cfg.repoRoot, p);
       if (!existsSync(abs)) throw new InvocationError(`File not found: ${p}`);
       if (!statSync(abs).isFile()) throw new InvocationError(`Not a regular file: ${p}`);
-      return { path: this.normalizePath(abs), read: () => readFileSync(abs) };
+      const pin = lstatPin(abs);
+      return { path: this.normalizePath(abs), read: () => readPinned(abs, pin) };
     });
   }
 
@@ -2340,8 +2393,13 @@ class PhiScan {
     // THE TRACKED FILES THE WALK DID NOT LIST, READ FROM DISK. After the freeze above, so a file
     // read here cannot credit a root; before the union, so the union can skip a copy that matches.
     if (index !== null) {
-      const walked = new Set(targets.map((t) => t.path));
-      const diskFailure = sweep(this.buildTargetsForTrackedOnDisk(index, walked));
+      const onDisk = this.buildTargetsForTrackedOnDisk(index);
+      if (onDisk.refusal !== null) {
+        this.reportHits(hits);
+        process.stderr.write(`[phi-scan] ${onDisk.refusal}\n`);
+        return EXIT_REFUSE;
+      }
+      const diskFailure = sweep(onDisk.targets);
       if (diskFailure !== null) return diskFailure;
     }
 
@@ -2488,6 +2546,68 @@ function lstatOrNull(path) {
   }
 }
 
+/**
+ * The `lstat` a target is checked under, for `readPinned`, or the errno `lstat` failed with.
+ *
+ * @param {string} path
+ * @returns {import("node:fs").BigIntStats | string}
+ */
+function lstatPin(path) {
+  try {
+    return lstatSync(path, { bigint: true });
+  } catch (err) {
+    // An `lstat` failure always carries an errno; the fallback only keeps the type honest.
+    // Stryker disable next-line StringLiteral: no lstat failure lacks a code, so the fallback is never taken.
+    return String(/** @type {{ code?: unknown }} */ (err).code ?? "unreadable");
+  }
+}
+
+/** `O_NOFOLLOW` where the platform has it. Windows has none, and there the identity check holds. */
+// Stryker disable next-line LogicalOperator: the fallback runs only where the platform lacks the flag, and this suite runs on Linux, where it has it.
+const NO_FOLLOW = fsConstants.O_NOFOLLOW ?? 0;
+/** `O_NONBLOCK` where the platform has it. */
+// Stryker disable next-line LogicalOperator: as above, the fallback runs only where the platform lacks the flag.
+const NON_BLOCK = fsConstants.O_NONBLOCK ?? 0;
+
+/**
+ * Read a file only if it is still the regular file it was checked as.
+ *
+ * THE CHECK AND THE READ ARE TWO LOOKUPS, so a link swapped in between them would be read through.
+ * The file is opened without following a link in its last component, and the opened file's own
+ * `fstat` must be a regular file with the device and inode the check saw, which also catches a
+ * directory on its path swapped for a link to somewhere else. A mismatch is a read failure, so it
+ * refuses like any other.
+ *
+ * @param {string} abs
+ * @param {import("node:fs").BigIntStats | string | undefined} pin What `lstatPin` answered when
+ *   the file was checked.
+ * @returns {Buffer}
+ */
+function readPinned(abs, pin) {
+  // Stryker disable all: reached only when a file vanishes between the listing and its `lstat`, a
+  // window no test can hold open; the read then fails with that errno, as a vanished file does.
+  if (typeof pin !== "object") {
+    // A file the walk listed and could not `lstat` a moment later, or one no check was recorded
+    // for. Its errno is reported as the read's, so a file that vanished reads as vanished.
+    throw Object.assign(new Error("the file could not be checked before it was read"), {
+      code: pin ?? "unchecked",
+    });
+  }
+  // Stryker restore all
+  // `O_NONBLOCK` so that a FIFO swapped in is opened and refused rather than waited on forever.
+  const fd = openSync(abs, fsConstants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
+  try {
+    const now = fstatSync(fd, { bigint: true });
+    // Stryker disable next-line ConditionalExpression: a device differs only across filesystems, which no test can arrange under the same inode number.
+    if (now.dev !== pin.dev || now.ino !== pin.ino) {
+      throw new Error("the file changed between the check and the read, so it was not read");
+    }
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
+  }
+}
+
 /** What a path spelling is split on to list its prefixes. Windows takes either slash. */
 // Stryker disable next-line ConditionalExpression,Regex: the backslash branch runs only where the platform separator is one, and this suite runs on Linux, where a backslash is part of a file name.
 const PATH_SEPARATORS = sep === "/" ? "/" : /[\\/]/;
@@ -2533,6 +2653,7 @@ function linkOnPath(repoRoot, spelling) {
  */
 function statsKind(s) {
   if (s.isSymbolicLink()) return "a symbolic link";
+  if (s.isDirectory()) return "a directory";
   if (s.isFIFO()) return "a FIFO";
   if (s.isSocket()) return "a socket";
   if (s.isBlockDevice()) return "a block device";

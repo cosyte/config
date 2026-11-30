@@ -1,7 +1,8 @@
 # 0003: How the shared phi-scan engine settles the eight gaps its first consumer found
 
 - **Status:** Accepted (2026-09-19); N3 added 2026-11-09; N4 added 2026-11-28; decision 5 added
-  2026-11-28
+  2026-11-28; decision 2 and N1 amended 2026-11-29 (a tracked file outside every root is read
+  from disk, Markdown is read by default, and `--staged` refuses a staged link wherever it sits)
 - **Scope:** the `./phi-scan` export of `@cosyte/script-utils`, and every repository that consumes
   it. It does not reach the per-repo axes (`exitCodes`, `scanRoots`, `isStagedReadable`, the
   per-standard `detect`, the allow-list and override-log files), which stay each repository's own.
@@ -66,12 +67,17 @@ The shared default filter used to leave Markdown out; amended 2026-11-29, it rea
 because a tracked `.md` (`README.md` and `CHANGELOG.md` ship in a package) was read by neither
 sweeping route.
 
-Amended 2026-11-29: a tracked file outside every root is also read from the working tree, when a
-regular file is there and no component of its path is a symbolic link, and the union then reads
-the index copy only when the two differ, as it does under a root. Read from the index alone, an
-unstaged edit to such a file was never opened on a local run, so the run reported clean over a value
-the next commit would carry. A hit in the file on disk names the bare path. A file read this way
-never credits a scan root.
+Amended 2026-11-29: a tracked file outside every root is also read from the working tree, and the
+union then reads the index copy only when the two differ, as it does under a root. Read from the
+index alone, an unstaged edit to such a file was never opened on a local run, so the run reported
+clean over a value the next commit would carry. A hit in the file on disk names the bare path, and
+a file read this way never credits a scan root. Only a path the filesystem reports missing
+(`ENOENT`, or `ENOTDIR` for a component that is a file) falls back to the index copy alone. A path
+that is or passes through a symbolic link, one a directory, a FIFO or another kind occupies, and
+one whose `lstat` fails otherwise (`EACCES` under an unsearchable directory) refuses, as the same
+state under a root does. Every read the walk, this route and a named path take is pinned: the file
+is opened without following a final link and its `fstat` must match the device and inode that were
+checked, so a link swapped in between the check and the read is refused rather than read.
 `--staged` is untouched: it keeps its own scope, which is what a COMMIT is blocked on.
 
 ### 3. The remaining absences (AC-11, AC-13, AC-14, AC-15, AC-18)

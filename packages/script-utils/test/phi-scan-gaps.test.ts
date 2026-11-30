@@ -23,6 +23,7 @@
 import { spawnSync } from "node:child_process";
 import {
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readdirSync,
@@ -400,13 +401,11 @@ describe("AC-12: `all` mode considers every path the INDEX carries", () => {
     expect(scrubbed.code, scrubbed.err).toBe(1);
     expect(scrubbed.err).toContain("HIT: docs/sample.txt (git index; the working tree differs)");
 
-    // A copy that is gone from disk, or a path a directory now occupies, is read from the index.
+    // A copy that is gone from disk is read from the index.
     rmSync(abs("docs/sample.txt"));
     const deleted = run({ scanRoots: ["src"] });
     expect(deleted.code, deleted.err).toBe(1);
     expect(deleted.err).toContain("HIT: docs/sample.txt (git index)\n");
-    mkdirSync(abs("docs/sample.txt"));
-    expect(run({ scanRoots: ["src"] }).err).toContain("HIT: docs/sample.txt (git index)\n");
   });
 
   it("AC-12: a tracked file outside every root that cannot be read from disk refuses", () => {
@@ -426,32 +425,209 @@ describe("AC-12: `all` mode considers every path the INDEX carries", () => {
     }
   });
 
-  it("AC-12: never follows a link at a tracked path outside every root, and reads the index there", () => {
-    const outside = join(repo, "..", "phi-scan-gaps-outside-link-target.txt");
-    writeFileSync(outside, `ssn ${SSN}\n`, "utf8");
-    try {
+  describe("AC-12: a tracked path outside every root that is not a readable regular file on disk REFUSES", () => {
+    // The same states under a root refuse, so outside one they must not fall back to the bytes git
+    // carries and report clean over whatever is on disk.
+    const outsideFile = (): string => join(repo, "..", `${basenameOf(repo)}-target.txt`);
+    const outsideDir = (): string => join(repo, "..", `${basenameOf(repo)}-dir`);
+    function basenameOf(p: string): string {
+      return p.split(/[\\/]/).pop() ?? "";
+    }
+    beforeEach(() => {
+      writeFileSync(outsideFile(), `ssn ${SSN}\n`, "utf8");
+      mkdirSync(outsideDir(), { recursive: true });
+      writeFileSync(join(outsideDir(), "sample.txt"), `ssn ${SSN}\n`, "utf8");
       write("src/index.ts", "export const x = 1;\n");
       write("docs/sample.txt", "nothing to see\n");
-      write("docs/inner/deep.txt", "nothing to see\n");
       commitAll();
-      // The tracked file replaced on disk by a link, and a tracked file reached through a linked
-      // directory: neither link is followed, so the identifier on the far side is not read.
+    });
+    afterEach(() => {
+      rmSync(outsideFile(), { force: true });
+      rmSync(outsideDir(), { recursive: true, force: true });
+    });
+    function refuses(named: string): void {
+      const r = run({ scanRoots: ["src"] });
+      expect(r.code, r.err).toBe(2);
+      expect(r.err).toContain(named);
+      expect(r.err).not.toContain(SSN);
+      expect(r.out).toBe("");
+    }
+
+    it("the file replaced by an absolute link, or a relative one", () => {
       rmSync(abs("docs/sample.txt"));
-      symlinkSync(outside, abs("docs/sample.txt"));
-      rmSync(abs("docs/inner"), { recursive: true });
-      mkdirSync(join(repo, "..", "phi-scan-gaps-linked-dir"), { recursive: true });
-      writeFileSync(join(repo, "..", "phi-scan-gaps-linked-dir", "deep.txt"), `ssn ${SSN}\n`);
-      symlinkSync(join(repo, "..", "phi-scan-gaps-linked-dir"), abs("docs/inner"));
-      const seen: string[] = [];
-      const r = run({ scanRoots: ["src"], detect: (ctx) => seen.push(ctx.path) });
-      expect(r.code, r.err).toBe(0);
-      expect(seen).toContain("docs/sample.txt (git index)");
-      expect(seen).toContain("docs/inner/deep.txt (git index)");
-      expect(seen).not.toContain("docs/sample.txt");
-      expect(seen).not.toContain("docs/inner/deep.txt");
+      symlinkSync(outsideFile(), abs("docs/sample.txt"));
+      refuses("docs/sample.txt (a symbolic link)");
+      rmSync(abs("docs/sample.txt"));
+      symlinkSync(`../../${basenameOf(outsideFile())}`, abs("docs/sample.txt"));
+      refuses("docs/sample.txt (a symbolic link)");
+    });
+
+    it("its directory replaced by a link to a directory outside the repository", () => {
+      rmSync(abs("docs"), { recursive: true });
+      symlinkSync(outsideDir(), abs("docs"));
+      refuses("docs (a symbolic link)");
+    });
+
+    it("an unstaged edit under a directory that cannot be searched", () => {
+      write("docs/sample.txt", `ssn ${SSN}\n`);
+      chmodSync(abs("docs"), 0o000);
+      try {
+        refuses("docs/sample.txt (EACCES)");
+      } finally {
+        chmodSync(abs("docs"), 0o755);
+      }
+    });
+
+    it("a directory or a FIFO at the tracked path", () => {
+      rmSync(abs("docs/sample.txt"));
+      mkdirSync(abs("docs/sample.txt"));
+      refuses("docs/sample.txt (a directory)");
+      rmSync(abs("docs/sample.txt"), { recursive: true });
+      expect(spawnSync("mkfifo", [abs("docs/sample.txt")]).status).toBe(0);
+      refuses("docs/sample.txt (a FIFO)");
+    });
+  });
+
+  it.runIf(existsSync("/proc/self/fd"))("closes every file it opens, read or refused", () => {
+    write("src/index.ts", "export const x = 1;\n");
+    write("docs/sample.txt", "nothing to see\n");
+    commitAll();
+    const open = (): number => readdirSync("/proc/self/fd").length;
+    const before = open();
+    expect(run({ scanRoots: ["src"] }).code).toBe(0);
+    expect(run({ scanRoots: ["src"], argv: ["docs/sample.txt"] }).code).toBe(0);
+    expect(open()).toBe(before);
+  });
+
+  it("a directory on the path swapped for a link after the file was listed is not read through it", () => {
+    // Opening without following a link covers only the last component; the identity check covers
+    // a directory above it, which a link to another directory holding a same-named file defeats.
+    const elsewhere = join(repo, "..", "phi-scan-gaps-swap-dir");
+    mkdirSync(elsewhere, { recursive: true });
+    writeFileSync(join(elsewhere, "b.txt"), `ssn ${SSN}\n`, "utf8");
+    try {
+      write("src/a.ts", "export const a = 1;\n");
+      write("src/sub/b.txt", "nothing to see\n");
+      write("docs/a.txt", "nothing to see\n");
+      write("docs/sub/b.txt", "nothing to see\n");
+      commitAll();
+      for (const [trigger, dir] of [
+        ["docs/a.txt", "docs/sub"],
+        ["src/a.ts", "src/sub"],
+      ] as const) {
+        const r = run({
+          scanRoots: ["src"],
+          detect: (ctx) => {
+            if (ctx.path === trigger) {
+              rmSync(abs(dir), { recursive: true });
+              symlinkSync(elsewhere, abs(dir));
+            }
+          },
+        });
+        expect(r.code, `${dir}: ${r.err}`).toBe(2);
+        expect(r.err).toContain(`could not read ${dir}/b.txt`);
+        expect(r.err).toContain("changed between the check and the read");
+        expect(r.err).not.toContain(SSN_FINDING);
+        rmSync(abs(dir));
+        git(["checkout", "--", dir]);
+      }
+    } finally {
+      rmSync(elsewhere, { recursive: true, force: true });
+    }
+  });
+
+  it("names every refused path outside the roots under one sentence, after the hits already found", () => {
+    write("src/leak.ts", `export const ssn = "${SSN}";\n`);
+    write("docs/one.txt", "nothing to see\n");
+    write("docs/two.txt", "nothing to see\n");
+    commitAll();
+    rmSync(abs("docs/one.txt"));
+    mkdirSync(abs("docs/one.txt"));
+    const one = run({ scanRoots: ["src"] });
+    expect(one.code, one.err).toBe(2);
+    expect(one.err).toContain(
+      "refusing the scan: 1 tracked path outside every scan root is not a readable regular file:\n" +
+        "  - docs/one.txt (a directory)\n" +
+        "A tracked path outside every scan root is read from disk as well as from the bytes git " +
+        "carries, and what is on disk here is not a regular file this run can read, so neither " +
+        "copy can stand for the other. Restore the file git tracks there, or make it readable, " +
+        "then re-run.",
+    );
+    // The hit the walk already found is printed before the refusal.
+    expect(one.err.indexOf(`HIT: src/leak.ts\n  ${SSN_FINDING}`)).toBeGreaterThanOrEqual(0);
+    expect(one.err.indexOf("HIT: src/leak.ts")).toBeLessThan(one.err.indexOf("refusing the scan"));
+    rmSync(abs("docs/two.txt"));
+    mkdirSync(abs("docs/two.txt"));
+    expect(run({ scanRoots: ["src"] }).err).toContain(
+      "refusing the scan: 2 tracked paths outside every scan root are not readable regular files:\n" +
+        "  - docs/one.txt (a directory)\n  - docs/two.txt (a directory)\n",
+    );
+  });
+
+  it("a tracked path outside the roots whose directory is now a file reads as missing", () => {
+    // `ENOTDIR` says nothing can be at the path, as `ENOENT` does: the bytes git carries are read.
+    write("src/index.ts", "export const x = 1;\n");
+    write("docs/sample.txt", `ssn ${SSN}\n`);
+    commitAll();
+    rmSync(abs("docs"), { recursive: true });
+    write("docs", "nothing to see\n");
+    const r = run({ scanRoots: ["src"] });
+    expect(r.code, r.err).toBe(1);
+    expect(r.err).toContain("HIT: docs/sample.txt (git index)\n");
+  });
+
+  it("a directory at a tracked path UNDER a root is still descended, and the bytes git carries read", () => {
+    // Outside the roots it refuses; under one the walk has already met it, as it always has.
+    write("src/index.ts", "export const x = 1;\n");
+    write("src/decoy.txt", `ssn ${SSN}\n`);
+    commitAll();
+    rmSync(abs("src/decoy.txt"));
+    write("src/decoy.txt/inside.txt", "nothing to see\n");
+    const r = run({ scanRoots: ["src"] });
+    expect(r.code, r.err).toBe(1);
+    expect(r.err).toContain("HIT: src/decoy.txt (git index)\n");
+  });
+
+  it("a file root the read filter drops is read by nothing, so the root is starved", () => {
+    write("src/index.ts", "export const x = 1;\n");
+    write("NOTES.md", `ssn ${SSN}\n`);
+    commitAll();
+    const filtered = run({ scanRoots: ["NOTES.md", "src"], isWalkReadable: exemptsMarkdown });
+    expect(filtered.code, filtered.err).toBe(2);
+    expect(filtered.err).toContain("observed no files under 1 of its 2 scan roots (NOTES.md)");
+    const read = run({ scanRoots: ["NOTES.md", "src"] });
+    expect(read.code, read.err).toBe(1);
+    expect(read.err).toContain("HIT: NOTES.md\n");
+  });
+
+  it("a file swapped for a link after it was listed is not read through the link, outside a root or under one", () => {
+    const outside = join(repo, "..", "phi-scan-gaps-swap-target.txt");
+    writeFileSync(outside, `ssn ${SSN}\n`, "utf8");
+    try {
+      write("src/a.ts", "export const a = 1;\n");
+      write("src/b.txt", "nothing to see\n");
+      write("docs/a.txt", "nothing to see\n");
+      write("docs/b.txt", "nothing to see\n");
+      commitAll();
+      const swapOn = (trigger: string, victim: string) => (ctx: { path: string }) => {
+        if (ctx.path === trigger) {
+          rmSync(abs(victim));
+          symlinkSync(outside, abs(victim));
+        }
+      };
+      for (const [trigger, victim] of [
+        ["docs/a.txt", "docs/b.txt"],
+        ["src/a.ts", "src/b.txt"],
+      ] as const) {
+        const r = run({ scanRoots: ["src"], detect: swapOn(trigger, victim) });
+        expect(r.code, `${victim}: ${r.err}`).toBe(2);
+        expect(r.err).toContain(`could not read ${victim}`);
+        expect(r.err).not.toContain(SSN_FINDING);
+        rmSync(abs(victim));
+        git(["checkout", "--", victim]);
+      }
     } finally {
       rmSync(outside, { force: true });
-      rmSync(join(repo, "..", "phi-scan-gaps-linked-dir"), { recursive: true, force: true });
     }
   });
 
