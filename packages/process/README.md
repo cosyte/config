@@ -361,7 +361,9 @@ tagged `@internal`, `@hidden` or `@ignore` is in the pages and is checked like a
 is either documented or not exported. A comment holds no markdown heading (a line such as
 `## Notes`, outside code), on an export or anywhere inside one: the page prints the comment as it is,
 so the heading would sit in the page's outline among the generated ones and shift their anchors.
-Write it as a bold line or a sentence instead. Exit `0` clean, `1` a stale page, an undocumented
+Write it as a bold line or a sentence instead. It runs where a repository overrides minimatch to 11:
+TypeDoc 0.28 calls a minimatch method that version made private, and the generator gives TypeDoc's
+copy of minimatch that method back before TypeDoc runs. Exit `0` clean, `1` a stale page, an undocumented
 export or a heading in a comment (each named, with its kind and file), `2` the input could not be
 read (no `package.json`, `tsconfig.json` or `docs-content/`, an export with no source, or TypeDoc
 could not convert it).

@@ -24,6 +24,8 @@ import {
   ReflectionKind,
 } from "typedoc";
 
+import { restoreTypedocMatchOne } from "./typedoc-minimatch.js";
+
 /**
  * `cosyte-docs-reference`: the API reference of a package, generated from its TSDoc comments into
  * `docs-content/api/`, with the check that every public export carries a comment.
@@ -365,6 +367,8 @@ export async function buildReference(cwd: string): Promise<ReferenceResult> {
       hideBreadcrumbs: true,
       sanitizeComments: true,
     };
+    // TypeDoc's entry-point walk calls a method minimatch 11 made private; put it back first.
+    await restoreTypedocMatchOne();
     const app = await Application.bootstrapWithPlugins(options);
     if (app.logger.hasErrors()) {
       throw new ReferenceInputError("TypeDoc could not read its options (its errors are above)");
