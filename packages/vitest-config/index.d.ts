@@ -1,4 +1,4 @@
-import type { UserConfig } from "vitest/config";
+import type { ViteUserConfig } from "vitest/config";
 
 /** Options for {@link cosyteVitest}. */
 export interface CosyteVitestOptions {
@@ -21,4 +21,4 @@ export interface CosyteVitestOptions {
  * @param opts - Options.
  * @returns The Vitest config.
  */
-export declare function cosyteVitest(opts?: CosyteVitestOptions): UserConfig;
+export declare function cosyteVitest(opts?: CosyteVitestOptions): ViteUserConfig;

@@ -18,7 +18,7 @@ const GATE = { lines: 90, branches: 90, functions: 90, statements: 90 };
  * @param {Record<string, unknown>} [opts.coverageThresholds] - Extra/override `coverage.thresholds` keys.
  * @param {Record<string, unknown>} [opts.test] - Extra Vitest `test` options, merged last.
  * @param {string} [opts.root] - The project root whose `src/` is read for barrels; the working directory by default.
- * @returns {import("vitest/config").UserConfig} The Vitest config.
+ * @returns {import("vitest/config").ViteUserConfig} The Vitest config.
  * @example
  * // vitest.config.ts
  * import { cosyteVitest } from "@cosyte/vitest-config";
