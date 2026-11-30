@@ -128,12 +128,15 @@ export default function cosyteConfig(tsconfigRootDir, opts = {}) {
                 {
                   // Only contexts that can report: `ExportNamedDeclaration > VariableDeclaration`
                   // never did (the rule finds no doc comment on a declaration whose comment sits
-                  // before `export`), so an exported constant or arrow function passes without
-                  // an `@example`. test/eslint-example-contexts.test.ts holds every context here
-                  // to reporting on its own.
+                  // before `export`). An exported constant that holds an arrow function or a
+                  // function expression is a function, so it is selected on the export itself,
+                  // where its comment sits; a constant holding a value owes no `@example`.
+                  // test/eslint-example-contexts.test.ts holds every context here to reporting on
+                  // its own.
                   contexts: [
                     "ExportNamedDeclaration > FunctionDeclaration",
                     "ExportNamedDeclaration > ClassDeclaration",
+                    "ExportNamedDeclaration[declaration.declarations.0.init.type=/^(?:Arrow)?FunctionExpression$/]",
                   ],
                   exemptedBy: ["internal", "private"],
                 },
