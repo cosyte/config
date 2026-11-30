@@ -5,7 +5,7 @@
       "name": "@cosyte/hl7",
       "slug": "hl7",
       "description": "Developer-focused HL7 v2 toolkit for Node.js and TypeScript, message parsing and building, mutation and serialization, and one-line helpers.",
-      "line": "0.1",
+      "line": "0.2",
       "engines": {
         "node": ">=22.0.0"
       },
@@ -35,7 +35,7 @@
       "name": "@cosyte/fhir",
       "slug": "fhir",
       "description": "FHIR R4 for Node.js and TypeScript: a resource model that keeps every value exactly as written, JSON and XML codecs, layered validation, and a safety readout for status and negation.",
-      "line": "0.1",
+      "line": "0.2",
       "engines": {
         "node": ">=22.0.0"
       },
@@ -50,7 +50,7 @@
       "name": "@cosyte/ccda",
       "slug": "ccda",
       "description": "C-CDA parser, serializer, builder, and editor for Node.js and TypeScript: lenient on parse, with every tolerated quirk reported as a coded warning.",
-      "line": "0.1",
+      "line": "0.2",
       "engines": {
         "node": ">=22.0.0"
       },
@@ -65,7 +65,7 @@
       "name": "@cosyte/x12",
       "slug": "x12",
       "description": "Developer-focused ASC X12 healthcare EDI parser, serializer, and builder for Node.js and TypeScript: lenient on parse, the segments it read verbatim on emit, and builders that refuse what they cannot write exactly.",
-      "line": "0.1",
+      "line": "0.2",
       "engines": {
         "node": ">=22.0.0"
       },
@@ -80,7 +80,7 @@
       "name": "@cosyte/ncpdp",
       "slug": "ncpdp",
       "description": "NCPDP parser, serializer, and builder for Node.js and TypeScript: SCRIPT ePrescribing and Telecom pharmacy claims, lenient on parse, with builders that write spec-clean messages.",
-      "line": "0.1",
+      "line": "0.2",
       "engines": {
         "node": ">=22.0.0"
       },
@@ -95,7 +95,7 @@
       "name": "@cosyte/astm",
       "slug": "astm",
       "description": "ASTM parser, serializer, and builder for Node.js and TypeScript: lenient on parse, with a builder that writes spec-clean records.",
-      "line": "0.1",
+      "line": "0.2",
       "engines": {
         "node": ">=22.0.0"
       },
@@ -110,7 +110,7 @@
       "name": "@cosyte/dicom",
       "slug": "dicom",
       "description": "DICOM Part 10 parser + utility library for Node.js and TypeScript: metadata-first, vendor-quirky-tolerant, dual ESM/CJS.",
-      "line": "0.1",
+      "line": "0.2",
       "engines": {
         "node": ">=22.0.0"
       },
@@ -139,7 +139,7 @@
       "name": "@cosyte/terminology",
       "slug": "terminology",
       "description": "Terminology engine for US healthcare code systems in Node.js and TypeScript: FHIR $translate, $lookup, $validate-code, and $expand over code systems, value sets, and maps you supply.",
-      "line": "0.1",
+      "line": "0.2",
       "engines": {
         "node": ">=22.0.0"
       },
@@ -153,7 +153,7 @@
       "name": "@cosyte/transform",
       "slug": "transform",
       "description": "HL7 v2 → FHIR R4 transformation library for Node.js and TypeScript: IG-grounded, fail-safe, value-free diagnostics; never a confident wrong FHIR value.",
-      "line": "0.2",
+      "line": "0.3",
       "engines": {
         "node": ">=22.0.0"
       },
@@ -195,7 +195,7 @@
       "name": "@cosyte/dates",
       "slug": "dates",
       "description": "Date and time utilities for the @cosyte/* healthcare parsers: precision-preserving conversion and validation that never guesses a timezone.",
-      "line": "0.1",
+      "line": "0.2",
       "engines": {
         "node": ">=22.0.0"
       },
@@ -209,7 +209,7 @@
       "name": "@cosyte/cli",
       "slug": "cli",
       "description": "The Cosyte command line for Node.js and TypeScript: one command over HL7 v2, FHIR R4, X12, ASTM, NCPDP, C-CDA, DICOM, and MLLP, with HL7 v2 to FHIR conversion from transform, code mapping from terminology, and the cosyte-mcp MCP server for agents.",
-      "line": "0.1",
+      "line": "0.2",
       "engines": {
         "node": ">=22.0.0"
       },
