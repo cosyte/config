@@ -24,10 +24,9 @@
 // FRESHNESS IS CONFIG'S JOB, AND `--npm` IS HOW. A library's description is its own, and it reaches
 // readers through a release; the catalog is fresh when it says what each library's latest release on
 // npm says. `--npm` reads each library's `latest` manifest from the public registry instead of a
-// checkout, so it runs anywhere config does: nightly (.github/workflows/catalog-freshness.yml), in
+// checkout, so it runs anywhere config does: nightly (.github/workflows/catalog-freshness.yml) and in
 // the release workflow before anything is published (through `npm view`, as the registry probe
-// does), and as `write --npm` in the root `version` script, before `changeset version`, so every
-// Version Packages pull request carries a catalog as fresh as npm. A package the tiers file marks as not on npm has no release to read, so its record is
+// does). A package the tiers file marks as not on npm has no release to read, so its record is
 // carried from the committed catalog and graded by `check --self` and `check --root`; a package new
 // to the catalog that is not on npm enters it through `write` from the umbrella. npm keeps only the
 // first 255 characters of a description; a description longer than that is fresh when npm holds its
