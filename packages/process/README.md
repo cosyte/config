@@ -99,7 +99,7 @@ Two further invocations are **not verbs**: they are canonical script bodies a re
 own copy of, reached through the bin it already has.
 
 ```sh
-cosyte-process sync-version           # write package.json's version into the exported VERSION constant
+cosyte-process sync-version [file]    # write package.json's version into the exported VERSION constant
 cosyte-process pack-docs [outputdir]  # build docs-content.tar.gz and source.tar.gz
 ```
 
@@ -261,12 +261,14 @@ here; nothing else in your `package.json` is graded.
 ### `cosyte-process sync-version`
 
 Writes the invoking package's `package.json` version into the exported `VERSION` constant in
-`src/index.ts`. The behavior is five numbered conditions, and the numbers are part of the surface:
+`src/index.ts`, or in the file named as its one argument, relative to the package root
+(`cosyte-process sync-version src/core/version.ts`) for a package whose constant lives elsewhere.
+The behavior is five numbered conditions, and the numbers are part of the surface:
 every refusal names the condition it failed, and this is the text it names.
 
 1. The manifest's `version` is read. Missing, not a string, or empty is a refusal.
 2. Exactly one declaration of the form `export const VERSION: string = "<value>";`, anchored at
-   column 0, is found anywhere in `src/index.ts`; the value runs to the first quote, so a line
+   column 0, is found anywhere in that file; the value runs to the first quote, so a line
    carrying anything after the declaration is not one. Zero matches is a refusal naming the rename;
    two or more is a refusal naming the ambiguity, because a declaration sitting inside a comment must
    not be rewritten ahead of the real one. A further declaration form may be added beside this one;
@@ -278,7 +280,8 @@ every refusal names the condition it failed, and this is the text it names.
 5. The exit vocabulary is closed: `0` for a write and for an already-synced tree, `1` for every
    refusal under conditions 1 and 2.
 
-It takes no arguments. Its reports and its diagnostics go to stderr and stdout stays empty; a
+It takes at most one argument, the source file, and no option. A file named absolute or reaching
+outside the package through `..` is refused before anything is read. Its reports and its diagnostics go to stderr and stdout stays empty; a
 diagnostic names the file, the condition and the action available, and never echoes what it read: two
 competing declarations are reported by line number.
 

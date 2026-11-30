@@ -14,7 +14,12 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 import { cleanupTempDirs, ensureBuilt, makeTempDir, runCli } from "./helpers.js";
 import { run } from "../src/run.js";
-import { findVersionDeclarations, syncVersion, SyncVersionError } from "../src/sync-version.js";
+import {
+  findVersionDeclarations,
+  sourceSegments,
+  syncVersion,
+  SyncVersionError,
+} from "../src/sync-version.js";
 
 /**
  * The canonical version sync, against the five numbered conditions of its behaviour contract.
@@ -325,12 +330,30 @@ describe("AC-C10: diagnostics reach stderr only, and carry no file content", () 
     expect(result.stderr).not.toContain('export const VERSION: string = "a";');
   });
 
-  it("refuses an argument rather than ignoring it", () => {
+  it("refuses an option rather than ignoring it", () => {
     const { dir } = tree("1.0.0", sourceWith("0.0.0"));
     const result = runCli(["sync-version", "--force"], dir);
     expect(result.code).toBe(1);
     expect(result.stdout).toBe("");
-    expect(result.stderr).toContain("sync-version takes no arguments");
+    expect(result.stderr).toContain("sync-version takes no option, got --force");
+  });
+
+  it("refuses a second argument, and a source file outside the package or given absolute", () => {
+    const { dir } = tree("1.0.0", sourceWith("0.0.0"));
+    const cases: [string[], string][] = [
+      [["src/index.ts", "src/other.ts"], "sync-version takes at most one source file"],
+      [["/etc/version.ts"], "relative to the package root"],
+      [["../elsewhere/src/index.ts"], "inside the package"],
+      [["src/../../elsewhere.ts"], "inside the package"],
+      [["src\\..\\..\\elsewhere.ts"], "inside the package"],
+    ];
+    for (const [args, says] of cases) {
+      const result = runCli(["sync-version", ...args], dir);
+      expect(result.code, args.join(" ")).toBe(1);
+      expect(result.stdout, args.join(" ")).toBe("");
+      expect(result.stderr, args.join(" ")).toContain(says);
+    }
+    expect(readFileSync(join(dir, "src", "index.ts"), "utf8")).toContain('"0.0.0"');
   });
 
   // AC-C10's trigger is "for any reason", and this is the arm no numbered condition describes: the
@@ -354,6 +377,99 @@ describe("AC-C10: diagnostics reach stderr only, and carry no file content", () 
       expect(readFileSync(source, "utf8")).toContain('export const VERSION: string = "0.0.0";');
     },
   );
+});
+
+describe("a named source file", () => {
+  /** A tree whose declaration lives in src/core/version.ts, with an index that re-exports it. */
+  function namedTree(manifestVersion: string, declared: string): Tree & { named: string } {
+    const base = tree(manifestVersion, 'export { VERSION } from "./core/version.js";\n');
+    mkdirSync(join(base.dir, "src", "core"), { recursive: true });
+    const named = join(base.dir, "src", "core", "version.ts");
+    writeFileSync(named, sourceWith(declared));
+    return { ...base, named };
+  }
+
+  it("version-sync condition 2: rewrites the declaration in the file it is given, and nothing else", async () => {
+    const { dir, source, named } = namedTree("3.1.4", "0.0.0");
+    const before = readFileSync(source, "utf8");
+    const result = await runIn(["sync-version", "src/core/version.ts"], dir);
+    expect(result.code).toBe(0);
+    expect(result.stderr).toContain(named);
+    expect(result.stderr).toContain("VERSION set to 3.1.4");
+    expect(readFileSync(named, "utf8")).toBe(sourceWith("3.1.4"));
+    expect(readFileSync(source, "utf8")).toBe(before);
+    expect(syncVersion(dir, "src/core/version.ts").outcome).toBe("already-synced");
+  });
+
+  it("version-sync condition 2: refuses a named file that is missing or carries no declaration, naming it", async () => {
+    const { dir } = namedTree("3.1.4", "0.0.0");
+    const missing = await runIn(["sync-version", "src/core/gone.ts"], dir);
+    expect(missing.code).toBe(1);
+    expect(missing.stderr).toContain(join(dir, "src", "core", "gone.ts"));
+    expect(missing.stderr).toContain("(condition 2)");
+    expect(missing.stderr).toContain("lives in src/core/gone.ts");
+    // The index re-exports the constant and declares none, so it is not the file to name.
+    const index = await runIn(["sync-version"], dir);
+    expect(index.code).toBe(1);
+    expect(index.stderr).toContain("carries no exported VERSION declaration");
+  });
+
+  it("refuses an option, a second file and a file outside the package in-process, writing nothing", async () => {
+    const { dir, named } = namedTree("3.1.4", "0.0.0");
+    const cases: [string[], string][] = [
+      [["--force"], "sync-version takes no option, got --force"],
+      [["src/core/version.ts", "src/index.ts"], "sync-version takes at most one source file"],
+      [["../outside.ts"], "inside the package, got ../outside.ts"],
+      [["C:\\pkg\\src\\index.ts"], "relative to the package root"],
+      [[""], "relative to the package root"],
+      [["./."], "relative to the package root"],
+    ];
+    for (const [args, says] of cases) {
+      const result = await runIn(["sync-version", ...args], dir);
+      expect(result.code, args.join(" ")).toBe(1);
+      expect(result.stderr, args.join(" ")).toContain(says);
+      // A refusal of the arguments prints the usage, which names the one argument.
+      expect(result.stderr, args.join(" ")).toContain("sync-version [file]");
+    }
+    expect(
+      (await runIn(["sync-version", "src/core/version.ts", "src/index.ts"], dir)).stderr,
+    ).toContain("got src/core/version.ts src/index.ts");
+    expect(readFileSync(named, "utf8")).toBe(sourceWith("0.0.0"));
+  });
+
+  it("reads a named file's segments, refusing one that is empty, absolute or leaves the package", () => {
+    expect(sourceSegments("src/core/version.ts")).toEqual(["src", "core", "version.ts"]);
+    expect(sourceSegments("./src//core/./version.ts")).toEqual(["src", "core", "version.ts"]);
+    expect(sourceSegments("src\\core\\version.ts")).toEqual(["src", "core", "version.ts"]);
+    for (const refused of [
+      "",
+      ".",
+      "./.",
+      "/",
+      "/etc/x.ts",
+      "\\x.ts",
+      "C:x.ts",
+      "a/../b.ts",
+      "..",
+    ]) {
+      expect(sourceSegments(refused), JSON.stringify(refused)).toBeNull();
+    }
+  });
+
+  it("refuses a source file outside the package from the function too, before reading anything", () => {
+    expect(() => syncVersion("/nowhere", "../escape.ts")).toThrow(
+      new RangeError(
+        "sync-version: the source file must be named relative to the package root and stay inside the package, got ../escape.ts",
+      ),
+    );
+  });
+
+  it("reads a named file with Windows separators as the same file", async () => {
+    const { dir, named } = namedTree("3.1.5", "0.0.0");
+    const result = await runIn(["sync-version", "src\\core\\version.ts"], dir);
+    expect(result.code).toBe(0);
+    expect(readFileSync(named, "utf8")).toBe(sourceWith("3.1.5"));
+  });
 });
 
 describe("AC-C3: the error carries the condition it failed", () => {

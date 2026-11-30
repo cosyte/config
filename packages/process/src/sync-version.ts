@@ -11,9 +11,10 @@ import { join } from "node:path";
  *
  *   1. The invoking package's `package.json` `version` is read. Missing, non-string or empty is a
  *      refusal.
- *   2. Exactly one exported `VERSION` declaration is found in the source entry point. Zero is a
- *      refusal naming the rename; two or more is a refusal naming the ambiguity, because a decoy
- *      declaration must never be rewritten ahead of the real one.
+ *   2. Exactly one exported `VERSION` declaration is found in the source file: `src/index.ts`, or
+ *      the file the caller names. Zero is a refusal naming the rename; two or more is a refusal
+ *      naming the ambiguity, because a decoy declaration must never be rewritten ahead of the real
+ *      one.
  *   3. The declared value is replaced literally: the manifest string is spliced in character for
  *      character and is never interpreted as a replacement pattern.
  *   4. The run is idempotent: a tree already at the manifest version is not written to, and the run
@@ -22,7 +23,10 @@ import { join } from "node:path";
  *      refusal under conditions 1 and 2.
  */
 
-/** The source entry point the declaration is read from, relative to the package root. */
+/**
+ * The source file the declaration is read from when the caller names none, relative to the package
+ * root.
+ */
 export const SOURCE_ENTRY_POINT = "src/index.ts";
 
 /**
@@ -176,8 +180,8 @@ function readManifestVersion(manifestPath: string): string {
   return version;
 }
 
-/** Read the source entry point under condition 2, or refuse. @internal */
-function readSource(sourcePath: string): string {
+/** Read the source file under condition 2, or refuse. @internal */
+function readSource(sourcePath: string, sourceFile: string): string {
   try {
     return readFileSync(sourcePath, "utf8");
   } catch {
@@ -185,9 +189,25 @@ function readSource(sourcePath: string): string {
       2,
       sourcePath,
       "cannot be read",
-      `the exported VERSION declaration lives in ${SOURCE_ENTRY_POINT}; restore that file, then run cosyte-process sync-version again`,
+      `the exported VERSION declaration lives in ${sourceFile}; restore that file, or name the file that declares it, then run cosyte-process sync-version again`,
     );
   }
+}
+
+/**
+ * The segments of a source file named relative to the package root, with either separator, or
+ * `null` when it is empty, absolute, or reaches outside the package through a `..` segment.
+ *
+ * @param sourceFile - The file as the caller named it.
+ * @returns Its segments, or `null` when it does not name a file inside the package.
+ * @example
+ * sourceSegments("src/core/version.ts"); // => ["src", "core", "version.ts"]
+ */
+export function sourceSegments(sourceFile: string): string[] | null {
+  if (/^(?:[\\/]|[A-Za-z]:)/.test(sourceFile)) return null;
+  const segments = sourceFile.split(/[\\/]/).filter((segment) => segment !== "" && segment !== ".");
+  if (segments.length === 0 || segments.includes("..")) return null;
+  return segments;
 }
 
 /** The single declaration condition 2 requires, or a refusal naming which half failed. @internal */
@@ -219,16 +239,29 @@ function soleDeclaration(sourcePath: string, source: string): VersionDeclaration
  * Sync a package's exported `VERSION` declaration to its manifest version.
  *
  * @param cwd - The invoking package's root.
+ * @param sourceFile - The file that declares `VERSION`, relative to `cwd`, with `/` or `\\`
+ *   between segments. Defaults to {@link SOURCE_ENTRY_POINT}.
  * @returns What the run did, and the version the declaration now carries.
- * @throws SyncVersionError Under condition 1 or condition 2, naming which one failed.
+ * @throws {@link SyncVersionError} Under condition 1 or condition 2, naming which one failed.
+ * @throws {RangeError} When `sourceFile` is empty, absolute, or reaches outside `cwd`.
  * @example
  * syncVersion("/repo/already/synced").outcome; // => "already-synced"
+ * syncVersion("/repo/cli", "src/core/version.ts").file; // => "/repo/cli/src/core/version.ts"
  */
-export function syncVersion(cwd: string): SyncVersionResult {
+export function syncVersion(
+  cwd: string,
+  sourceFile: string = SOURCE_ENTRY_POINT,
+): SyncVersionResult {
+  const segments = sourceSegments(sourceFile);
+  if (segments === null) {
+    throw new RangeError(
+      `sync-version: the source file must be named relative to the package root and stay inside the package, got ${sourceFile}`,
+    );
+  }
   const manifestPath = join(cwd, "package.json");
   const version = readManifestVersion(manifestPath);
-  const sourcePath = join(cwd, ...SOURCE_ENTRY_POINT.split("/"));
-  const source = readSource(sourcePath);
+  const sourcePath = join(cwd, ...segments);
+  const source = readSource(sourcePath, segments.join("/"));
   const declaration = soleDeclaration(sourcePath, source);
 
   // Condition 4: an already-synced tree is not written to at all.
