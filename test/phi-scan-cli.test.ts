@@ -105,15 +105,18 @@ describe("the PHI engine from the command line", () => {
     },
   );
 
-  it("reads the staged route, everything but Markdown", () => {
+  it("reads every file on every route, Markdown included", () => {
     const dir = repo({ "src/index.ts": "export const x = 1;\n" });
     writeFileSync(join(dir, "src", "leak.ts"), `export const id = "${SSN}";\n`);
     writeFileSync(join(dir, "NOTES.md"), `id ${SSN}\n`);
     git(dir, ["add", "src/leak.ts", "NOTES.md"]);
-    const r = cli(dir, ["--staged"]);
-    expect(r.code).toBe(1);
-    expect(r.out).toContain("src/leak.ts");
-    expect(r.out).not.toContain("NOTES.md");
+    const staged = cli(dir, ["--staged"]);
+    expect(staged.code).toBe(1);
+    expect(staged.out).toContain("src/leak.ts");
+    expect(staged.out).toContain("NOTES.md");
+    const swept = cli(dir, []);
+    expect(swept.code).toBe(1);
+    expect(swept.out).toContain("HIT: NOTES.md\n");
   });
 
   it("refuses a staged gitlink even when the user's git config hides submodules from diff", () => {

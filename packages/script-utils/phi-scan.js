@@ -40,7 +40,18 @@
 // repository reads its own `node_modules` copy of this file only if it is not gitignored, and a
 // diagnostic ABOUT a PHI leak is itself a PHI surface. Describe the shape; never write one down.
 
-import { readFileSync, statSync, lstatSync, existsSync, readdirSync, realpathSync } from "node:fs";
+import {
+  closeSync,
+  constants as fsConstants,
+  existsSync,
+  fstatSync,
+  lstatSync,
+  openSync,
+  readdirSync,
+  readFileSync,
+  realpathSync,
+  statSync,
+} from "node:fs";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { basename, join, resolve, relative, sep, isAbsolute } from "node:path";
@@ -86,23 +97,34 @@ class TargetReadError extends InvocationError {
 const DEFAULT_REGULAR_BLOB_MODES = new Set(["100644", "100755"]);
 
 /**
- * AXIS 2's shared default read filter for the two SWEEPING routes: Markdown is documentation rather
- * than fixture data and may legitimately describe a violator value.
+ * A read filter that leaves Markdown out, for a caller that chooses to. IT IS NO LONGER THE
+ * DEFAULT, and why it stopped being one is the reason to think before passing it.
  *
- * IT IS A DEFAULT RATHER THAN A CONSTANT SO THAT MOVING IT IS ONE CHANGE. Every `@cosyte/*` scanner
- * carries this exemption today, and a tracked `.md` is therefore read by NEITHER sweeping route
- * (the union inherits this filter on purpose, so `all` mode's verdict cannot depend on which copy of
- * a file it reached). Whether that boundary should move is a real question with a real cost on both
- * sides: `README.md` and `CHANGELOG.md` ship inside the npm tarball, and a `.md` named explicitly on
- * argv IS scanned today, so the escape is route-dependent rather than file-dependent. Moving it is a
- * deliberate change to THIS line, with its own measurement, and it then reaches every consumer
- * through a version bump.
+ * It was the shared default for both sweeping routes, on the reading that Markdown is
+ * documentation rather than fixture data. The cost of that reading was measured: a tracked `.md`
+ * was read by NEITHER sweeping route, while `README.md` and `CHANGELOG.md` ship inside the npm
+ * tarball, and documentation pages quote messages. Over the format libraries' `main` branches, the
+ * files it kept out held an email address at a real domain and person names in a message quoted
+ * in a doc page, read by no gate. A `.md` named on argv was scanned all along, so the escape was
+ * route-dependent rather than file-dependent. The default now reads every file, and a Markdown
+ * value that is genuinely synthetic is declared in the allow-list like any other.
  *
  * @param {string} relPath A repo-relative, forward-slashed path.
- * @returns {boolean} `true` when the sweeping routes may read this path's bytes.
+ * @returns {boolean} `true` when the path is not a Markdown file.
  */
 export function exemptsMarkdown(relPath) {
   return !relPath.toLowerCase().endsWith(".md");
+}
+
+/**
+ * AXIS 2's shared default read filter for the two sweeping routes: every regular file is read,
+ * Markdown included. What a repository leaves out is one literal path in `excludedPaths`, never a
+ * class of files. See `exemptsMarkdown` for the default this replaced and what it hid.
+ *
+ * @returns {boolean} Always `true`.
+ */
+function readsEveryFile() {
+  return true;
 }
 
 /**
@@ -245,7 +267,7 @@ function normalizeConfig(config) {
     exitCodes: { clean: codes.clean, hits: codes.hits, refuse: codes.refuse },
     scanRoots,
     excludedPaths: config.excludedPaths ?? new Set(),
-    isWalkReadable: config.isWalkReadable ?? exemptsMarkdown,
+    isWalkReadable: config.isWalkReadable ?? readsEveryFile,
     isStagedReadable: config.isStagedReadable,
     regularBlobModes: config.regularBlobModes ?? DEFAULT_REGULAR_BLOB_MODES,
     allowListPath: config.allowListPath ?? join(repoRoot, "scripts", "phi-allow-list.txt"),
@@ -444,8 +466,10 @@ export function isFictionalPhone(value) {
  * The `detect` callback is handed the LOCUS as `path`, so a caller cannot get this wrong.
  *
  * THE INDEX HALF IS NOT NARROWED BY `scanRoots`: every path the index carries is considered, because
- * a root list is the WALK's scope and not a statement about what the repository carries. `--staged`
- * is untouched by that and keeps its own scope, which is what a COMMIT is blocked on.
+ * a root list is the WALK's scope and not a statement about what the repository carries. A tracked
+ * file outside every root is read from disk too, before the union, so an unstaged edit to it is seen
+ * on a local run as CI sees it on a clean checkout. `--staged` is untouched by that and keeps its
+ * own scope, which is what a COMMIT is blocked on.
  *
  * `all` MODE REFUSES WHEN GIT CANNOT READ THE INDEX, OR READS IT EMPTY, and the two arrive through
  * DIFFERENT branches and carry DIFFERENT sentences, because the remedies differ. Measured on git 2.39.5: a directory that is no repository at all FATALS (exit
@@ -565,6 +589,9 @@ class PhiScan {
     /** Reported loci whose bytes came from the index, for the report's per-origin footer. */
     /** @type {Set<string>} */
     this.indexLoci = new Set();
+    /** Each file the walk listed, and the `lstat` it was listed under, so its read is pinned to it. */
+    /** @type {Map<string, import("node:fs").BigIntStats | string>} */
+    this.listed = new Map();
   }
 
   // -------------------------------------------------------------------------
@@ -1094,11 +1121,10 @@ class PhiScan {
    * exit 1, which this contract reserves for HITS FOUND. Deriving the kind keeps the parameter a
    * plain `string[]` and still expresses that shape.
    *
-   * THAT PARTICULAR ROOT READS NOTHING UNDER THE DEFAULT `isWalkReadable`, and the example is
-   * caveated rather than left to be copied. A file root goes through the same read filter every
-   * other file does, so with the shared Markdown exemption in place `scanRoots: ["README.md"]` was
-   * measured returning `OK: no hits` at exit 0 over a live dashed identifier. A repo porting a `.md`
-   * root has to override that filter as well.
+   * A FILE ROOT GOES THROUGH THE SAME READ FILTER EVERY OTHER FILE DOES. Under the default, which
+   * reads every file, that root is read. Under `exemptsMarkdown`, which used to be the default,
+   * `scanRoots: ["README.md"]` was measured returning `OK: no hits` at exit 0 over a live dashed
+   * identifier, so a caller that passes a filter has to check it admits its own file roots.
    *
    * WHAT DERIVING GIVES UP, STATED RATHER THAN LEFT TO BE FOUND: a declaration can notice that a root
    * is not the KIND it was meant to be, and derivation cannot. A root that was a file and became a
@@ -1115,7 +1141,7 @@ class PhiScan {
    * paragraph claimed the states in which a root contributes nothing were not enumerable, and named
    * three anyway: a MISSING root; an UNREADABLE one, which `lstatOrNull`'s bare catch reports the
    * same way (an `EACCES` on a parent directory, or an `ELOOP`); and a root whose every file the
-   * read filter drops, which is what a `.md` file root does under the default `isWalkReadable`. The
+   * read filter drops, which is what a `.md` file root does under `exemptsMarkdown`. The
    * set still is not enumerated, because nothing here has measured it to be complete - and it no
    * longer has to be. `run`'s PER-ROOT OBSERVATION RULE asks the question from the other end, of
    * the paths actually READ, so a root that yielded nothing refuses whatever put it in that state.
@@ -1159,7 +1185,10 @@ class PhiScan {
       if (stats === null) continue; // A missing root, skipped. See the docblock above.
       if (stats.isDirectory()) rootDirs.push(abs);
       else if (stats.isFile()) {
-        if (this.cfg.isWalkReadable(this.normalizePath(abs))) files.push(abs);
+        if (this.cfg.isWalkReadable(this.normalizePath(abs))) {
+          files.push(abs);
+          this.listed.set(abs, lstatPin(abs));
+        }
       } else {
         unscannable.push({ path: this.normalizePath(abs), kind: statsKind(stats) });
       }
@@ -1201,6 +1230,8 @@ class PhiScan {
             // evidence at all about what is on the other side.
             if (!this.cfg.isWalkReadable(this.normalizePath(full))) continue;
             files.push(full);
+            // What the read is pinned to: the file as listed, so a link swapped in later is refused.
+            this.listed.set(full, lstatPin(full));
           } else {
             unscannable.push({ path: this.normalizePath(full), kind: direntKind(e) });
           }
@@ -1338,7 +1369,10 @@ class PhiScan {
     const targets = files
       .map((abs) => ({ abs, rel: this.normalizePath(abs) }))
       .filter(({ rel }) => !ignored.has(rel) && !this.cfg.excludedPaths.has(rel))
-      .map(({ abs, rel }) => ({ path: rel, read: () => readFileSync(abs) }));
+      .map(({ abs, rel }) => ({
+        path: rel,
+        read: () => readPinned(abs, this.listed.get(abs)),
+      }));
     return { targets, index: listed.entries, indexRefusals };
   }
 
@@ -1349,7 +1383,7 @@ class PhiScan {
    * `scanRoots` IS THE WALK'S SCOPE AND NOT THE INDEX'S. The walk answers "what is on disk under the
    * roots this repo declared"; the index answers "what does this repository CARRY", and narrowing
    * the second by the first was measured hiding three real messages under an undeclared top-level
-   * directory from BOTH routes. The two READ filters still apply, so the `.md` exemption and
+   * directory from BOTH routes. The two READ filters still apply, so a caller's `isWalkReadable` and
    * `excludedPaths` mean the same thing on both sweeping routes: one boundary, not two.
    *
    * IT IS COMPUTED BEFORE THE FIRST BYTE IS READ, AND THAT IS LOAD-BEARING. This set is part of what
@@ -1365,6 +1399,71 @@ class PhiScan {
       .filter(([p, e]) => this.cfg.regularBlobModes.has(e.mode) && this.cfg.isWalkReadable(p))
       .filter(([p]) => !this.cfg.excludedPaths.has(p))
       .map(([p]) => p);
+  }
+
+  /**
+   * The working-tree copy of every in-scope tracked path the walk did not list: a tracked file
+   * outside every scan root, read from disk the way the walk reads one under a root.
+   *
+   * WITHOUT THIS, SUCH A FILE WAS READ ONLY FROM THE BYTES GIT CARRIES. That is the same verdict
+   * as CI's on a clean checkout, and a different one on a developer's machine: an unstaged edit to
+   * a tracked file outside the roots was never opened, so a local run reported clean over a value
+   * the next commit would carry. Its disk copy is now read first, and the union then reads the
+   * index copy only when the two differ, as it does for a file under a root. So a hit in the file
+   * on disk names the bare path, and a hit only in the index names `(git index; the working tree
+   * differs)`.
+   *
+   * WHAT IS ON DISK AT SUCH A PATH IS HELD TO WHAT THE WALK HOLDS AN ENTRY UNDER A ROOT TO. Only a
+   * path git carries and the filesystem says is MISSING (`ENOENT`, or `ENOTDIR` for a component
+   * that is a file) falls back to
+   * the bytes git carries, labelled `(git index)`. A path that is, or passes through, a symbolic
+   * link, one a directory, a FIFO or any other kind occupies, and one whose `lstat` fails for any
+   * other reason (an unsearchable directory answers `EACCES`) is REFUSED, naming the path and its
+   * kind or errno, never a link's target: read from the index alone, each of these reported clean
+   * over whatever the working tree holds. The file is read pinned to what was checked, so a link
+   * swapped in after the check is refused rather than read. A file read here is outside the walk,
+   * so it never credits a scan root.
+   *
+   * @param {Map<string, import("./phi-scan.js").IndexEntry>} index
+   * @returns {{ targets: import("./phi-scan.js").Target[], refusal: string | null }}
+   */
+  buildTargetsForTrackedOnDisk(index) {
+    /** @type {import("./phi-scan.js").Target[]} */
+    const targets = [];
+    /** @type {Map<string, string>} */
+    const refused = new Map();
+    for (const path of this.unionCandidatePaths(index)) {
+      // Under a root the walk has already met whatever is on disk, and settled it there: a link or
+      // a FIFO is refused, and a directory is descended while the union reads the bytes git carries.
+      if (this.isUnderScanRoot(path)) continue;
+      const linked = linkOnPath(this.cfg.repoRoot, path);
+      if (linked !== null) {
+        refused.set(linked, "a symbolic link");
+        continue;
+      }
+      const abs = this.absolutePath(path);
+      const stats = lstatPin(abs);
+      if (typeof stats === "string") {
+        // MISSING IS ONE OF TWO ANSWERS: no entry at the path (`ENOENT`), or a component of it
+        // that is a file rather than a directory (`ENOTDIR`), so nothing can be at the path. Every
+        // other errno says there may be bytes there this run could not reach.
+        if (stats !== "ENOENT" && stats !== "ENOTDIR") refused.set(path, stats);
+      } else if (stats.isFile()) targets.push({ path, read: () => readPinned(abs, stats) });
+      else refused.set(path, statsKind(stats));
+    }
+    // In the index's own order, which is git's sorted order, so a refusal reads the same twice.
+    const refusal = this.unscannableMessage(
+      [...refused].map(([path, kind]) => ({ path, kind })),
+      "A tracked path outside every scan root is read from disk as well as from the bytes git " +
+        "carries, and what is on disk here is not a regular file this run can read, so neither " +
+        "copy can stand for the other.",
+      "Restore the file git tracks there, or make it readable, then re-run.",
+      {
+        one: "tracked path outside every scan root is not a readable regular file",
+        many: "tracked paths outside every scan root are not readable regular files",
+      },
+    );
+    return { targets, refusal };
   }
 
   /**
@@ -1435,7 +1534,8 @@ class PhiScan {
       const abs = isAbsolute(p) ? p : resolve(this.cfg.repoRoot, p);
       if (!existsSync(abs)) throw new InvocationError(`File not found: ${p}`);
       if (!statSync(abs).isFile()) throw new InvocationError(`Not a regular file: ${p}`);
-      return { path: this.normalizePath(abs), read: () => readFileSync(abs) };
+      const pin = lstatPin(abs);
+      return { path: this.normalizePath(abs), read: () => readPinned(abs, pin) };
     });
   }
 
@@ -1522,21 +1622,17 @@ class PhiScan {
       i += 2;
     }
 
-    // THIS ROUTE'S REFUSALS KEY ON `isStagedReadable`, WHICH IS THE CALLER'S OWN SCOPE FOR IT
-    // (AC-16). They used to key on the ROOT half instead, and for a caller whose staged scope is
-    // narrower than its roots that REFUSED a commit the repo's own gate had always let through:
-    // measured on the first consumer, a staged `src/notes.txt` symbolic link is outside a
-    // `src/**.ts` staged scope and was refused at the refuse code where the repo's own scanner
-    // exited 0. What a commit is blocked on is a hook decision each repo takes for itself, and
-    // widening it from inside a shared engine takes that decision away.
+    // WHAT THIS ROUTE READS AND ITS UNMERGED REFUSAL KEY ON `isStagedReadable`, WHICH IS THE
+    // CALLER'S OWN SCOPE FOR IT (AC-16). They used to key on the ROOT half instead, and for a caller
+    // whose staged scope is narrower than its roots that REFUSED a commit the repo's own gate had
+    // always let through. What a commit is blocked on is a hook decision each repo takes for
+    // itself, and widening it from inside a shared engine takes that decision away.
     //
-    // 🛑 THIS NARROWS WHAT THIS ROUTE REFUSES, AND THE COMPENSATING CONTROL IS NAMED RATHER THAN
-    // ASSUMED. A staged non-regular entry the caller's staged scope declines is no longer refused
-    // HERE. It is still refused by `all` mode twice over: the walk classifies it with
-    // `Dirent.isSymbolicLink()` when it sits under a scan root, and the index route refuses the
-    // tracked mode-120000 record wherever it sits, now that that route is not narrowed to the roots
-    // either. So the sweep a repository runs in CI still refuses it; the pre-commit hook no longer
-    // does. See `documentation/decisions/0003-the-phi-scan-engine-gap-settlements.md`.
+    // THE NON-REGULAR REFUSAL DOES NOT, AND THAT IS A LATER CORRECTION. It keyed on this predicate
+    // too, so a staged non-regular entry the predicate declined passed the commit gate while `all`
+    // mode refused it, and the measured case was a staged link named `notes.md` under the shared
+    // Markdown exemption. It is refused below wherever it sits, as the index route refuses it. See
+    // N1 in `documentation/decisions/0003-the-phi-scan-engine-gap-settlements.md`.
     //
     // AN UNMERGED PATH IS NOT ONE OF THESE. Its destination mode is `000000`, which the mode rule
     // would otherwise describe as "a git mode-000000 entry" beside a sentence about content git
@@ -1588,11 +1684,22 @@ class PhiScan {
       { one: "staged path is unmerged", many: "staged paths are unmerged" },
     );
 
+    // A STAGED NON-REGULAR ENTRY IS REFUSED WHEREVER IT SITS, AND THAT UNDOES PART OF N1 ON
+    // PURPOSE. This refusal used to key on `isStagedReadable` like the two above, so a staged link
+    // whose NAME that predicate declines (`notes.md` under a Markdown exemption, or any path
+    // outside a narrow staged scope) passed the commit gate while `all` mode, which CI runs,
+    // refused the same tracked mode-120000 record. A link's name is no evidence about what is on
+    // the other side of it, and a read filter is a judgement about bytes this route never reads
+    // for such an entry. So the rule here is the index route's own: every staged entry that is not
+    // a regular blob and not an excluded path. What a commit is blocked on for a REGULAR file is
+    // still `isStagedReadable`'s decision alone.
     this.refuseUnscannable(
       staged
         .filter(
           (s) =>
-            stagedReadable(s) && !unmerged.includes(s) && !this.cfg.regularBlobModes.has(s.mode),
+            !this.cfg.excludedPaths.has(s.path) &&
+            !unmerged.includes(s) &&
+            !this.cfg.regularBlobModes.has(s.mode),
         )
         .map((s) => ({ path: s.path, kind: gitModeKind(s.mode) })),
       "The index holds no file content for such an entry, so scanning it would prove nothing about " +
@@ -1771,7 +1878,7 @@ class PhiScan {
    * @param {string} content
    * @param {import("./phi-scan.js").AllowList} allow
    * @param {string} filePath The target's repo-relative path, for a path-scoped `EMAIL`.
-   * @returns {{ segment: string, reason: string, value: string }[]}
+   * @returns {{ segment: string, reason: string, value: string, index: number }[]}
    */
   commonShapeMatches(content, allow, filePath) {
     const found = [];
@@ -1779,7 +1886,7 @@ class PhiScan {
       const value = m[0];
       if (allow.ids.has(value.toUpperCase())) continue;
       if (allow.ids.has(value.replace(/\D/g, ""))) continue;
-      found.push({ segment: "(ssn)", reason: "dashed SSN pattern", value });
+      found.push({ segment: "(ssn)", reason: "dashed SSN pattern", value, index: m.index });
     }
     // FINDING IS UNCHANGED; ONLY CLEARING LOOKS FURTHER BACK. The pattern below decides which
     // addresses are found, and it is the one the floor has always used. Its `\b` lets a match
@@ -1793,7 +1900,12 @@ class PhiScan {
       const address = withRunBefore(content, m.index, m[0]).toLowerCase();
       if (allow.emails.has(address)) continue;
       if (allow.fileEmails.get(filePath)?.has(address)) continue;
-      found.push({ segment: "(email)", reason: "email with non-test domain", value: m[0] });
+      found.push({
+        segment: "(email)",
+        reason: "email with non-test domain",
+        value: m[0],
+        index: m.index,
+      });
     }
     return found;
   }
@@ -1837,7 +1949,12 @@ class PhiScan {
         err !== null && typeof err === "object" && "code" in err ? String(err.code) : undefined,
       );
     }
-    const text = buf.toString("utf8");
+    // A LEADING BYTE ORDER MARK IS DROPPED FROM THE TEXT, as a WHATWG UTF-8 decoder drops it. It
+    // is the encoding's signature, not the document's first character, and a detector that looks
+    // for its header at the start of the text (`MSH`, `ISA`, `H|`) read past a file that began with
+    // one and skipped every field after it. `bytes` is handed over untouched.
+    const decodedText = buf.toString("utf8");
+    const text = decodedText.startsWith("﻿") ? decodedText.slice(1) : decodedText;
     // Scope is decided on the target's own path; only the REPORTED locus carries the origin label,
     // so a labelled target is never a differently-scoped one.
     const locus = target.origin === undefined ? target.path : `${target.path} (${target.origin})`;
@@ -1845,8 +1962,19 @@ class PhiScan {
     // carries, and reading that back off the text of a path is a parse of the engine's own prose.
     if (target.origin !== undefined) this.indexLoci.add(locus);
 
+    // A FLOOR HIT IN THE RAW BYTES NAMES ITS LINE, and a line ends at CR LF, CR or LF alike, so a
+    // CR-only HL7 file reports the line the value is on rather than line 1. The line starts are
+    // found once per file, and only when there is a hit to place, so the cost stays linear in the
+    // file's length however many hits it holds. A hit in the escape-decoded view below names no
+    // line, because a decoded `\n` escape is a line break the file does not have.
     const rawMatches = this.commonShapeMatches(text, allow, target.path);
-    for (const m of rawMatches) hits.push({ path: locus, segment: m.segment, reason: m.reason });
+    /** @type {((offset: number) => number) | null} */
+    let lineOf = null;
+    for (const m of rawMatches) {
+      lineOf ??= lineLocator(text);
+      const segment = `${m.segment} line ${String(lineOf(m.index))}`;
+      hits.push({ path: locus, segment, reason: m.reason });
+    }
     const rawDetected = this.runDetector(locus, text, buf, allow, hits, "");
     const rawFound = this.runPlugins(target.path, locus, text, buf, allow, hits, "");
 
@@ -2262,6 +2390,19 @@ class PhiScan {
     // because the completeness rule needs every read the run took.
     const walkRead = new Set(read);
 
+    // THE TRACKED FILES THE WALK DID NOT LIST, READ FROM DISK. After the freeze above, so a file
+    // read here cannot credit a root; before the union, so the union can skip a copy that matches.
+    if (index !== null) {
+      const onDisk = this.buildTargetsForTrackedOnDisk(index);
+      if (onDisk.refusal !== null) {
+        this.reportHits(hits);
+        process.stderr.write(`[phi-scan] ${onDisk.refusal}\n`);
+        return EXIT_REFUSE;
+      }
+      const diskFailure = sweep(onDisk.targets);
+      if (diskFailure !== null) return diskFailure;
+    }
+
     // THE INDEX ROUTE'S OWN REFUSALS, RAISED HERE RATHER THAN WHERE THEY ARE COMPUTED (AC-15). An
     // unmerged entry or a tracked link anywhere in the index refuses the whole sweep, and the walk
     // may have found PHI under a root that yielded perfectly well. Refusing at enumeration time
@@ -2363,14 +2504,17 @@ class PhiScan {
     }
 
     if (hits.length > 0) return EXIT_HITS;
-    // THE CLEAN LINE CARRIES THE SUBTRACTION (AC-13). A reader watching stdout alone must not be
-    // able to take an unqualified OK from a sweep that skipped a file: the skip is on stderr, and
-    // stderr is where a CI log buries it. The unqualified line is byte-for-byte what it was when
-    // nothing was skipped, so a consumer matching it exactly still matches.
+    // THE CLEAN LINE SAYS HOW MANY FILES IT VOUCHES FOR, AND CARRIES THE SUBTRACTION (AC-13). The
+    // count is of distinct paths whose bytes were actually read, from `read` and never from the
+    // enumeration, so it is evidence of observation: an OK over no files reads differently from an
+    // OK over a corpus, which a bare OK did not show. A reader watching stdout alone must not be
+    // able to take an unqualified OK from a sweep that skipped a file either: the skip is on stderr,
+    // and stderr is where a CI log buries it.
+    const scanned = `${String(read.size)} file(s) scanned`;
     process.stdout.write(
       skipped.size > 0
-        ? `[phi-scan] OK: no hits (${String(skipped.size)} untracked file(s) skipped, see stderr)\n`
-        : "[phi-scan] OK: no hits\n",
+        ? `[phi-scan] OK: no hits (${scanned}, ${String(skipped.size)} untracked file(s) skipped, see stderr)\n`
+        : `[phi-scan] OK: no hits (${scanned})\n`,
     );
     return EXIT_CLEAN;
   }
@@ -2399,6 +2543,69 @@ function lstatOrNull(path) {
     return lstatSync(path);
   } catch {
     return null;
+  }
+}
+
+/**
+ * The `lstat` a target is checked under, for `readPinned`, or the errno `lstat` failed with.
+ *
+ * @param {string} path
+ * @returns {import("node:fs").BigIntStats | string}
+ */
+function lstatPin(path) {
+  try {
+    return lstatSync(path, { bigint: true });
+  } catch (err) {
+    // An `lstat` failure always carries an errno; the fallback only keeps the type honest.
+    // Stryker disable next-line StringLiteral: no lstat failure lacks a code, so the fallback is never taken.
+    return String(/** @type {{ code?: unknown }} */ (err).code ?? "unreadable");
+  }
+}
+
+/** `O_NOFOLLOW` where the platform has it. Windows has none, and there the identity check holds. */
+// Stryker disable next-line LogicalOperator: the fallback runs only where the platform lacks the flag, and this suite runs on Linux, where it has it.
+const NO_FOLLOW = fsConstants.O_NOFOLLOW ?? 0;
+/** `O_NONBLOCK` where the platform has it. */
+// Stryker disable next-line LogicalOperator: as above, the fallback runs only where the platform lacks the flag.
+const NON_BLOCK = fsConstants.O_NONBLOCK ?? 0;
+
+/**
+ * Read a file only if it is still the regular file it was checked as.
+ *
+ * THE CHECK AND THE READ ARE TWO LOOKUPS, so a link swapped in between them would be read through.
+ * The file is opened without following a link in its last component, and the opened file's own
+ * `fstat` must be a regular file with the device and inode the check saw, which also catches a
+ * directory on its path swapped for a link to somewhere else. A mismatch is a read failure, so it
+ * refuses like any other.
+ *
+ * @param {string} abs
+ * @param {import("node:fs").BigIntStats | string | undefined} pin What `lstatPin` answered when
+ *   the file was checked.
+ * @returns {Buffer}
+ */
+function readPinned(abs, pin) {
+  // Stryker disable all: reached only when a file vanishes between the listing and its `lstat`, a
+  // window no test can hold open; the read then fails with that errno, as a vanished file does.
+  if (typeof pin !== "object") {
+    // A file the walk listed and could not `lstat` a moment later, or one no check was recorded
+    // for. Its errno is reported as the read's, so a file that vanished reads as vanished.
+    /* v8 ignore next -- reached only when a file vanishes between its listing and its lstat */
+    throw Object.assign(new Error("the file could not be checked before it was read"), {
+      code: pin ?? "unchecked",
+    });
+  }
+  // Stryker restore all
+  // `O_NONBLOCK` so that a FIFO swapped in is opened and refused rather than waited on forever.
+  const fd = openSync(abs, fsConstants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
+  try {
+    const now = fstatSync(fd, { bigint: true });
+    // Stryker disable next-line ConditionalExpression: a device differs only across filesystems, which no test can arrange under the same inode number.
+    if (now.dev !== pin.dev || now.ino !== pin.ino) {
+      throw new Error("the file changed between the check and the read, so it was not read");
+    }
+    return readFileSync(fd);
+  } finally {
+    closeSync(fd);
   }
 }
 
@@ -2447,6 +2654,7 @@ function linkOnPath(repoRoot, spelling) {
  */
 function statsKind(s) {
   if (s.isSymbolicLink()) return "a symbolic link";
+  if (s.isDirectory()) return "a directory";
   if (s.isFIFO()) return "a FIFO";
   if (s.isSocket()) return "a socket";
   if (s.isBlockDevice()) return "a block device";
@@ -2580,6 +2788,37 @@ function withRunBefore(content, index, matched) {
 }
 
 /**
+ * The one-based line of an offset in `text`, as a function.
+ *
+ * A LINE ENDS AT CR LF, CR OR LF, EACH ONE LINE END. Counting LF alone put every hit in a CR-only
+ * file (HL7 v2 on the wire ends its segments with CR) on line 1. The line starts are found in one
+ * pass and each offset is placed by binary search, so placing every hit in a file costs time in
+ * proportion to its length plus a logarithm per hit; counting from the start of the file for each
+ * hit made a file with a hit on every line quadratic.
+ *
+ * @param {string} text
+ * @returns {(offset: number) => number}
+ */
+function lineLocator(text) {
+  const starts = [0];
+  const lineEnd = /\r\n|\r|\n/g;
+  while (lineEnd.exec(text) !== null) starts.push(lineEnd.lastIndex);
+  // How many line starts are at or before the offset, which is the offset's one-based line, since
+  // the first start is 0. The search keeps `starts[i] <= offset` for every `i < lo` and
+  // `starts[i] > offset` for every `i >= hi`.
+  return (offset) => {
+    let lo = 0;
+    let hi = starts.length;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (starts[mid] <= offset) lo = mid + 1;
+      else hi = mid;
+    }
+    return lo;
+  };
+}
+
+/**
  * Read a plug-in's result as findings, or say in fixed words why it is not one.
  *
  * @param {unknown} result
@@ -2620,7 +2859,7 @@ function readFindings(result, places) {
 // `node node_modules/@cosyte/script-utils/phi-scan.js [--allow-list <path>] [--staged | <path>...]`
 // runs this engine over the repository in the working directory with the house settings and no
 // caller script: exit codes 0 clean, 1 hits, 2 refuse; the whole repository as the one scan root;
-// the `--staged` route reading everything but Markdown (`exemptsMarkdown`); the allow-list at
+// both sweeping routes and `--staged` reading every file, Markdown included; the allow-list at
 // `scripts/phi-allow-list.txt` and the override log at `phi-scan-overrides.md`, the engine's
 // defaults; and what the repository leaves out, in `scripts/phi-scan.exclude`. `--allow-list
 // <path>` names another allow list in place of the repository's (see `runPhiScanCli`).
@@ -2785,7 +3024,7 @@ export function runPhiScanCli(argv) {
     return runPhiScan({
       exitCodes: CLI_EXIT_CODES,
       scanRoots: ["."],
-      isStagedReadable: exemptsMarkdown,
+      isStagedReadable: readsEveryFile,
       excludedPaths,
       repoRoot,
       argv: option.argv,

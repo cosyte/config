@@ -93,11 +93,7 @@
  * ===========================================================================
  */
 
-import {
-  exemptsMarkdown,
-  runPhiScan,
-  type DetectContext,
-} from "@cosyte/script-utils/phi-scan";
+import { runPhiScan, type DetectContext } from "@cosyte/script-utils/phi-scan";
 
 // ===========================================================================
 // ██  THE FIVE PER-REPO AXES  ███████████████████████████████████████████████
@@ -133,12 +129,12 @@ const EXIT_CODES = { clean: 0, hits: 1, refuse: 2 } as const;
  * descent and skips `.git` by name so that costs nothing on a fresh tree.
  *
  * BE EXACT ABOUT WHAT "EVERYTHING" READS, BECAUSE IT IS NOT EVERY TRACKED FILE.
- * Measured on the same fresh scaffold AFTER the widening: 23 of the 35 tracked
- * files are read by the sweep. The other twelve are the ELEVEN `.md` files the
- * shared read exemption drops on both sweeping routes, and the ONE entry in
- * `EXCLUDED_PATHS` below. The `.md` boundary is the engine's own default and
- * moving it is a decision taken there; it is named here so this constant is not
- * read as a claim that nothing is left out.
+ * Measured on a fresh scaffold: 79 of its 80 tracked files are read by the
+ * sweep, Markdown included. The one left out is the ONE entry in
+ * `EXCLUDED_PATHS` below. The engine's default used to leave every `.md` file
+ * out of both sweeping routes as well; it reads them now, and that boundary is
+ * the engine's to move, named here so this constant is not read as a claim that
+ * nothing is left out.
  *
  * 🛑 NARROWING THIS IS A SCOPE DECISION AND IT IS THE AXIS MOST LIKELY TO BE
  * WRONG. If you narrow it, measure what the narrowing STOPS reading rather than
@@ -179,9 +175,9 @@ const EXCLUDED_PATHS: ReadonlySet<string> = new Set<string>([
  * AXIS 3: the READ half of scope for `--staged`, i.e. which regular blobs a
  * COMMIT is blocked on.
  *
- * IT MIRRORS THE SWEEP'S READ FILTER, WHICH IS A CHANGE FROM THIS TEMPLATE'S
- * EARLIER SHAPE AND HAS ITS OWN ARGUMENT. It used to be
- * `test/fixtures/ | src/**.ts`, which on a fresh scaffold covers ONE file, so a
+ * IT MIRRORS THE SWEEP'S READ FILTER, EVERY FILE, MARKDOWN INCLUDED. That is a
+ * change from this template's earlier shape and has its own argument. It used
+ * to be `test/fixtures/ | src/**.ts`, which on a fresh scaffold covers ONE file, so a
  * developer could commit a tracked test carrying a dashed SSN and the hook
  * passed it green. Widening `--staged` is normally a hook decision taken
  * separately from the sweep, and a sibling has declined it three times for that
@@ -189,19 +185,15 @@ const EXCLUDED_PATHS: ReadonlySet<string> = new Set<string>([
  * commit flow to change, because the repo is being created, so the two routes
  * are given one boundary from the start.
  *
- * 🛑 THIS KEY DECIDES WHAT THE `--staged` ROUTE REFUSES, NOT ONLY WHAT IT READS.
- * The engine's staged non-regular and unmerged refusals key on THIS predicate,
- * because what a commit is blocked on is a hook decision each repo takes for
- * itself. So a staged symbolic link whose name this filter drops is NOT refused
- * on the pre-commit route, and IS refused by `all` mode twice over: the walk
- * classifies it under a scan root, and the index route refuses the tracked
- * mode-120000 record wherever it sits. Widen this filter if you want the
- * pre-commit route to refuse it too. The `all`-mode refusals still key on the
- * ROOT half of scope and on the index, never on a read filter: a link's name is
- * no evidence about what is on the other side of it.
+ * IT DOES NOT DECIDE WHETHER A STAGED LINK IS REFUSED. The engine refuses every
+ * staged entry that is not a regular blob (a symbolic link, a gitlink) wherever
+ * it sits, unless `EXCLUDED_PATHS` names it, exactly as `all` mode's index
+ * route does: a link's name is no evidence about what is on the other side of
+ * it. This key decides which REGULAR files a commit is blocked on, and which
+ * unmerged paths the route refuses.
  */
-function isStagedReadable(relPath: string): boolean {
-  return exemptsMarkdown(relPath);
+function isStagedReadable(): boolean {
+  return true;
 }
 
 /**
@@ -266,9 +258,9 @@ process.exit(
     excludedPaths: EXCLUDED_PATHS,
     isStagedReadable,
     detect,
-    // `isWalkReadable` is deliberately NOT set: the engine's default is the
-    // shared Markdown exemption, so if that boundary ever moves it moves for
-    // every repo at once through a version bump. Override it here only with a
-    // measured reason written down beside the override.
+    // `isWalkReadable` is deliberately NOT set: the engine's default reads
+    // every file, Markdown included, so if that boundary ever moves it moves
+    // for every repo at once through a version bump. Override it here only
+    // with a measured reason written down beside the override.
   }),
 );

@@ -19,7 +19,11 @@
 export interface Hit {
   /** The reported locus: the target's repo-relative path, plus an origin label when it has one. */
   path: string;
-  /** A locator inside the target: `(ssn)`, `(email)`, or a field id from a per-standard detector. */
+  /**
+   * A locator inside the target: `(ssn)` or `(email)` from the floor, or a field id from a
+   * per-standard detector, followed by ` line <n>` where the line is known. A floor hit in the raw
+   * bytes always names its line, counting CR LF, CR and LF each as one line end.
+   */
   segment: string;
   /**
    * The offending value, as a detector found it. ACCEPTED AND DISCARDED: the engine neither stores
@@ -110,7 +114,7 @@ export interface DetectContext {
    * a hit naming a bare path whose working-tree copy is clean sends a developer to the wrong file.
    */
   path: string;
-  /** The target's bytes decoded as UTF-8. */
+  /** The target's bytes decoded as UTF-8, without a leading byte order mark. */
   text: string;
   /** The target's bytes, for a byte-strict format. */
   bytes: Buffer;
@@ -178,7 +182,11 @@ export interface PhiFinding {
 export interface PhiDetectorInput {
   /** The file's repo-relative path. The report adds any origin label itself. */
   readonly path: string;
-  /** The bytes decoded as UTF-8. For a JavaScript or TypeScript source, called again on the decoded view. */
+  /**
+   * The bytes decoded as UTF-8, without a leading byte order mark, so a header at the start of the
+   * file is the first character. For a JavaScript or TypeScript source, called again on the decoded
+   * view.
+   */
   readonly text: string;
   /** The bytes, for a byte-strict or binary format. */
   readonly bytes: Buffer;
@@ -277,8 +285,7 @@ export interface PhiScanConfig {
    * STARVED ROOTS. That is what closes the class the paragraph above used to end with: a root that
    * contributes nothing WITHOUT SAYING SO. All three of the known members are in it - a missing
    * root, an UNREADABLE root (reported the same way a missing one is), and a root whose every file
-   * the read filter drops, which is what a `.md` file root does under the default
-   * `isWalkReadable`. A root is a scope decision, and a scope decision that silently selected
+   * the read filter drops, which is what a `.md` file root does under `exemptsMarkdown`. A root is a scope decision, and a scope decision that silently selected
    * nothing is the sweep reporting on a corpus it never had.
    *
    * THE INDEX HALF NEVER CREDITS A ROOT. A root that is missing or empty on disk is starved even
@@ -300,15 +307,13 @@ export interface PhiScanConfig {
    * as if it were content and reported clean at exit 0. A staged path this admits and no scan root
    * covers is now REFUSED, naming the path.
    *
-   * 🛑 THIS PREDICATE ALSO DECIDES WHAT THE `--staged` ROUTE REFUSES, which is a change. Its
-   * non-regular and unmerged refusals used to key on the ROOT half of scope, so a caller whose
-   * staged scope is narrower than its roots had commits blocked that its own gate had always let
-   * through. What a commit is blocked on is this key's job. THE COST: a staged non-regular entry
-   * this predicate declines is no longer refused HERE. `all` mode still refuses it twice over (the
-   * walk classifies it under a scan root, and the index route refuses the tracked record wherever it
-   * sits), so a repository's own sweep still does. Recorded as N1 in
-   * `documentation/decisions/0003-the-phi-scan-engine-gap-settlements.md`; widen this predicate if
-   * you want the wider refusal.
+   * THIS PREDICATE ALSO DECIDES WHICH UNMERGED PATHS THE `--staged` ROUTE REFUSES, and those
+   * refusals used to key on the ROOT half of scope, which blocked commits a caller's own gate had
+   * always let through. It does NOT decide whether a staged NON-REGULAR entry (a symbolic link, a
+   * gitlink) is refused: every such entry that is not in `excludedPaths` is refused wherever it
+   * sits, as `all` mode's index route refuses it, because a link's name is no evidence about what
+   * is on the other side of it. Recorded as N1 in
+   * `documentation/decisions/0003-the-phi-scan-engine-gap-settlements.md`.
    */
   isStagedReadable: (relPath: string) => boolean;
 
@@ -326,11 +331,12 @@ export interface PhiScanConfig {
   excludedPaths?: ReadonlySet<string>;
 
   /**
-   * AXIS 2, the READ half of scope for the two SWEEPING routes. Defaults to the shared Markdown
-   * exemption, and the default is the point: moving that boundary is then one change here rather
-   * than one edit per repo.
+   * AXIS 2, the READ half of scope for the two SWEEPING routes. Defaults to reading every file,
+   * Markdown included, and the default is the point: moving that boundary is one change here rather
+   * than one edit per repo. It used to default to `exemptsMarkdown`, which kept every tracked `.md`
+   * out of both sweeping routes.
    *
-   * @default exemptsMarkdown
+   * @default () => true
    */
   isWalkReadable?: (relPath: string) => boolean;
 
@@ -391,11 +397,10 @@ export interface PhiScanConfig {
 export declare function runPhiScan(config: PhiScanConfig): number;
 
 /**
- * The shared Markdown read-exemption, and the default value of `isWalkReadable`.
- *
- * Markdown is documentation rather than fixture data and may legitimately describe a violator value.
- * The consequence, stated because it is route-dependent rather than file-dependent: a tracked `.md`
- * is read by NEITHER sweeping route, while a `.md` named explicitly on argv IS scanned.
+ * A read filter that leaves Markdown out, for a caller that passes it as `isWalkReadable` or
+ * `isStagedReadable`. It is no longer the default: as the default it kept every tracked `.md`,
+ * `README.md` and `CHANGELOG.md` among them, out of both sweeping routes, while a `.md` named on
+ * argv was scanned.
  */
 export declare function exemptsMarkdown(relPath: string): boolean;
 
@@ -414,8 +419,8 @@ export declare function readPhiExclusions(
 
 /**
  * The command-line form: the engine over the repository in the working directory, with exit codes
- * 0 clean, 1 hits, 2 refuse, the whole repository as the scan root, the `--staged` route reading
- * everything but Markdown, and `scripts/phi-scan.exclude`. The cross-cutting floor only: a
+ * 0 clean, 1 hits, 2 refuse, the whole repository as the scan root, every route reading every file,
+ * Markdown included, and `scripts/phi-scan.exclude`. The cross-cutting floor only: a
  * repository that needs field-level detectors keeps a caller passing `detectors` or `detect`.
  * `--allow-list <path>` names the allow list to use instead of `scripts/phi-allow-list.txt`
  * (resolved against the working directory, replacing the repository's list); a path that does not

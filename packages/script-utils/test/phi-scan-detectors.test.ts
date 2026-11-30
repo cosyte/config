@@ -176,7 +176,7 @@ describe("the allow-list reads every tag the format libraries use", () => {
     const r = run();
     expect(r.code, r.out).toBe(1);
     expect(r.out).toContain(
-      "[phi-scan] HIT: test/fixtures/b.txt\n  segment=(email) (email with non-test domain)\n",
+      "[phi-scan] HIT: test/fixtures/b.txt\n  segment=(email) line 1 (email with non-test domain)\n",
     );
     expect(r.out).not.toContain("HIT: test/fixtures/a.txt");
     expect(r.out).not.toContain("other@clinic.invalid");
@@ -947,7 +947,7 @@ describe("the email floor finds exactly the addresses it found before", () => {
     for (const out of r.out.split("\n")) {
       const head = /^\[phi-scan\] HIT: (\S+)$/.exec(out);
       if (head?.[1] !== undefined) current = head[1];
-      else if (out === "  segment=(email) (email with non-test domain)") {
+      else if (out === "  segment=(email) line 1 (email with non-test domain)") {
         counts.set(current, (counts.get(current) ?? 0) + 1);
       }
     }
@@ -1040,5 +1040,126 @@ describe("a legacy detect written as an async function cannot reach the output w
       const r = run({ detect: () => value as unknown as void });
       expect(r.code, `${JSON.stringify(value)}: ${r.out}`).toBe(0);
     }
+  });
+});
+
+describe("a leading byte order mark does not hide a file's header from a detector", () => {
+  /**
+   * A detector shaped like a format library's: it reads nothing unless the file opens with its
+   * header segment, and then reports the patient name field. A file whose first bytes are a UTF-8
+   * byte order mark used to reach it with the mark as the first character of `text`, so the
+   * header test failed and every field after it went unread.
+   */
+  const headerFirst: Detector = {
+    name: "header-first",
+    places: ["PID-5"],
+    detect: ({ text }) => {
+      const segments = text.split(/\r\n|\r|\n/);
+      if (!(segments[0] ?? "").startsWith("MSH|")) return [];
+      const pid = segments.findIndex((s) => s.startsWith("PID|"));
+      return pid < 0 ? [] : [{ place: "PID-5", rule: "name", line: pid + 1 }];
+    },
+  };
+  const MESSAGE = "MSH|^~\\&|APP|FAC\rPID|1||ID1||Zzinvented^Probe\r";
+
+  it("hands every detector the text without the mark, and the bytes with it", () => {
+    write("test/fixtures/record.txt", `﻿${MESSAGE}`);
+    commitAll();
+    let first: number | undefined;
+    let legacyFirst: string | undefined;
+    const bytesSeen: number[] = [];
+    const r = run({
+      detectors: [
+        headerFirst,
+        {
+          name: "bytes-probe",
+          places: ["PID-5"],
+          detect: ({ path, bytes }) => {
+            if (path === "test/fixtures/record.txt") bytesSeen.push(...bytes.subarray(0, 3));
+            return [];
+          },
+        },
+      ],
+      detect: (ctx) => {
+        if (ctx.path === "test/fixtures/record.txt") {
+          first = ctx.text.charCodeAt(0);
+          legacyFirst = ctx.text.slice(0, 3);
+        }
+      },
+    });
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain(
+      "HIT: test/fixtures/record.txt\n  segment=PID-5 line 2 (person name not declared synthetic",
+    );
+    expect(r.out).not.toContain("Zzinvented");
+    expect(first).toBe("M".charCodeAt(0));
+    expect(legacyFirst).toBe("MSH");
+    expect(bytesSeen).toEqual([0xef, 0xbb, 0xbf]);
+  });
+
+  it("reads the same file without a mark the same way, and drops only one mark", () => {
+    write("test/fixtures/record.txt", MESSAGE);
+    write("test/fixtures/twice.txt", `﻿﻿${MESSAGE}`);
+    commitAll();
+    const r = run({ detectors: [headerFirst] });
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("HIT: test/fixtures/record.txt\n  segment=PID-5 line 2");
+    // A second mark is a character of the document, not the encoding's signature.
+    expect(r.out).not.toContain("twice.txt");
+  });
+});
+
+describe("a floor hit names its line, and CR, LF and CR LF each end one", () => {
+  const SSN = "123-45-6789";
+
+  it("places a hit on its own line under every line ending, a CR-only file included", () => {
+    const body = (eol: string): string =>
+      ["MSH|^~\\&|APP", "PID|1", `PID|2||${SSN}`, "NTE|1", "mail other@clinic.invalid"].join(eol);
+    write("test/fixtures/cr.txt", body("\r"));
+    write("test/fixtures/lf.txt", body("\n"));
+    write("test/fixtures/crlf.txt", body("\r\n"));
+    // A blank line between two breaks is a line of its own, whichever two they are.
+    write("test/fixtures/mixed.txt", `one\r\n\rthree\n\n${SSN}\r`);
+    commitAll();
+    const r = run();
+    expect(r.code, r.out).toBe(1);
+    for (const file of ["cr", "lf", "crlf"]) {
+      expect(r.out).toContain(
+        `HIT: test/fixtures/${file}.txt\n` +
+          "  segment=(ssn) line 3 (dashed SSN pattern)\n" +
+          "  segment=(email) line 5 (email with non-test domain)\n",
+      );
+    }
+    expect(r.out).toContain("HIT: test/fixtures/mixed.txt\n  segment=(ssn) line 5 (dashed SSN");
+    expect(r.out).not.toContain(SSN);
+  });
+
+  it("names no line for a hit only the escape-decoded view of a source finds", () => {
+    // A decoded `\n` escape is a line break the file does not have, so a line there would point
+    // at the wrong place.
+    write(
+      "test/fixtures/escaped.ts",
+      'export const a = "x\\n\\ny";\nexport const b = "123\\u002D45\\u002D6789";\n',
+    );
+    commitAll();
+    const r = run();
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain(
+      "HIT: test/fixtures/escaped.ts\n  segment=(ssn) (dashed SSN pattern, escape-encoded in a source literal)\n",
+    );
+  });
+
+  it("places every hit in a file with a hit on each of 40,000 CR-only lines in linear time", () => {
+    const lines = Array.from({ length: 40_000 }, (_, i) => `NTE|${String(i)}|${SSN}`);
+    write("test/fixtures/many.txt", lines.join("\r"));
+    commitAll();
+    const started = performance.now();
+    const r = run();
+    const elapsed = performance.now() - started;
+    expect(r.code).toBe(1);
+    expect(r.out).toContain("  segment=(ssn) line 40000 (dashed SSN pattern)\n");
+    expect(r.out.split("segment=(ssn) line ").length - 1).toBe(40_000);
+    // Counting from the start of the file for every hit took minutes at this size.
+    expect(elapsed).toBeLessThan(20_000);
   });
 });

@@ -354,8 +354,8 @@ describe("the guarantees, graded as guarantees rather than as behaviour that hap
       expect(found.code, found.out).toBe(1);
       // POSITION: the path, the locator inside it, and the rule that fired.
       expect(found.out).toContain("HIT: test/fixtures/bad.txt");
-      expect(found.out).toContain("segment=(ssn) (dashed SSN pattern)");
-      expect(found.out).toContain("segment=(email) (email with non-test domain)");
+      expect(found.out).toContain("segment=(ssn) line 1 (dashed SSN pattern)");
+      expect(found.out).toContain("segment=(email) line 1 (email with non-test domain)");
       // ...and NOT the matched value, on either branch.
       expect(found.out).not.toContain(SSN);
       expect(found.out).not.toContain(UNDECLARED_EMAIL);
@@ -400,7 +400,7 @@ describe("the guarantees, graded as guarantees rather than as behaviour that hap
       // THE TWO SURFACES THIS CHANGE ADDS carry a path and a closed-set sentence, nothing else.
       write("secret/keep.md", `ssn ${SSN}\n`);
       commitAll();
-      const starved = run({ scanRoots: ["src", "secret"] });
+      const starved = run({ scanRoots: ["src", "secret"], isWalkReadable: exemptsMarkdown });
       expect(starved.code, starved.out).toBe(2);
       expect(starved.out).toContain("secret");
       expect(starved.out).not.toContain(SSN);
@@ -524,7 +524,7 @@ describe("SUPERSET: everything the consumer's local variant did on the engine ha
     // the state the engine's own docblock names as a hole a root can fall into silently.
     write("documentation/guide.md", "nothing to see\n");
     commitAll();
-    const filtered = run({ scanRoots: ["src", "documentation"] });
+    const filtered = run({ scanRoots: ["src", "documentation"], isWalkReadable: exemptsMarkdown });
     expect(filtered.code, filtered.out).toBe(2);
     expect(filtered.out).toContain("documentation");
 
@@ -534,7 +534,10 @@ describe("SUPERSET: everything the consumer's local variant did on the engine ha
 
     // EVERY starved root is named, not just the first: a developer who has to re-run a gate once
     // per root learns to distrust it.
-    const two = run({ scanRoots: ["src", "corpus/elsewhere", "documentation"] });
+    const two = run({
+      scanRoots: ["src", "corpus/elsewhere", "documentation"],
+      isWalkReadable: exemptsMarkdown,
+    });
     expect(two.code, two.out).toBe(2);
     expect(two.out).toContain("corpus/elsewhere");
     expect(two.out).toContain("documentation");
@@ -827,10 +830,10 @@ describe("SUPERSET: everything the consumer's local variant did on the engine ha
         detect: (ctx) => seen.push(ctx.path),
       });
       expect(deduped.code, deduped.out).toBe(0);
-      // The WALK offers `src/index.ts` exactly once, which is what dedupe of the root spellings
-      // buys. The other loci are the index route's, which is not bounded by the roots (AC-12), so
-      // the assertion is on the walk's own targets rather than on the whole offer list.
-      expect(seen.filter((p) => !p.includes("(git index"))).toEqual(["src/index.ts"]);
+      // `src/index.ts` is offered exactly once, which is what dedupe of the root spellings buys.
+      // The other loci are the tracked files outside the root, which `all` mode reads too (AC-12),
+      // so the assertion is on this one path rather than on the whole offer list.
+      expect(seen.filter((p) => p.startsWith("src/"))).toEqual(["src/index.ts"]);
     } finally {
       rmSync(outside, { force: true });
     }

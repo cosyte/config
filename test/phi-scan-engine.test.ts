@@ -36,7 +36,7 @@ const SSN_DIGITS = "123456789";
  * "the scanner reported it" and the payload is not one. An assertion that looked for the payload
  * would pass over a scanner that echoes bytes it never graded, and fail over one working correctly.
  */
-const SSN_FINDING = "segment=(ssn) (dashed SSN pattern)";
+const SSN_FINDING = "segment=(ssn) line 1 (dashed SSN pattern)";
 
 const CODES = { clean: 0, hits: 1, refuse: 2 } as const;
 
@@ -156,18 +156,18 @@ describe("the configuration contract refuses to be inherited by accident", () =>
     ).toThrow(/isStagedReadable` is REQUIRED/);
   });
 
-  it("DEFAULTS the Markdown read exemption, so moving it is one change rather than thirteen", () => {
+  it("DEFAULTS to reading every file, Markdown included, so moving it is one change rather than thirteen", () => {
     // `isWalkReadable` is deliberately optional. A repo that does not set it inherits the shared
-    // exemption, which is what makes the `.md` boundary a one-line decision in this package rather
+    // default, which is what makes the `.md` boundary a one-line decision in this package rather
     // than an edit in every consumer. Pinned in both directions so the default cannot go vacuous.
     write("test/fixtures/notes.md", `ssn ${SSN}\n`);
     write("test/fixtures/data.txt", "nothing to see\n");
     commitAll();
-    expect(run().code).toBe(0);
+    const byDefault = run();
+    expect(byDefault.code).toBe(1);
+    expect(byDefault.out).toContain("test/fixtures/notes.md");
 
-    const strict = run({ isWalkReadable: () => true });
-    expect(strict.code).toBe(1);
-    expect(strict.out).toContain("test/fixtures/notes.md");
+    expect(run({ isWalkReadable: exemptsMarkdown }).code).toBe(0);
   });
 });
 
@@ -466,7 +466,7 @@ describe("the two containments a reviewer falsified, now enforced rather than as
 });
 
 describe("whole-repository scan roots, which is what a fresh scaffold needs", () => {
-  it("reads a TRACKED file no narrow root covers, through the index, and still bounds the WALK", () => {
+  it("reads a TRACKED file no narrow root covers, and still bounds the WALK", () => {
     // THE ROOTS BOUND THE WALK AND NOT THE INDEX (AC-12), and this case is the discrimination
     // between the two halves. It used to assert that narrow roots left `test/leak.test.ts`
     // unread and that widening them to `["."]` was the fix; the index route now reads every path
@@ -480,9 +480,11 @@ describe("whole-repository scan roots, which is what a fresh scaffold needs", ()
     write("src/index.ts", "export const x = 1;\n");
     commitAll();
 
+    // Its copy on disk is read and carries the identifier, so the hit names the bare path.
     const narrow = run({ scanRoots: ["test/fixtures", "src"] });
     expect(narrow.code, narrow.out).toBe(1);
-    expect(narrow.out).toContain("test/leak.test.ts (git index)");
+    expect(narrow.out).toContain("HIT: test/leak.test.ts\n");
+    expect(narrow.out).not.toContain("(git index");
 
     const wide = run();
     expect(wide.code).toBe(1);

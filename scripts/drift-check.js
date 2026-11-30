@@ -505,7 +505,7 @@ const COMPLETENESS_LINE =
  * ANYTHING. That is the same loud failure `COMPLETENESS_LINE` has, and it is why both live here
  * rather than being spelled inline.
  */
-export const ENGINE_FINDING_MARKER = "segment=(ssn) (dashed SSN pattern)";
+export const ENGINE_FINDING_MARKER = "segment=(ssn) line 1 (dashed SSN pattern)";
 
 /**
  * The phi-scan probe's two controls: the shipped template scanner over the shipped engine must come
