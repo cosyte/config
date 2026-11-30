@@ -877,6 +877,22 @@ function contentWords(text) {
 }
 
 /**
+ * The words of a title as a reader reads them: a hyphenated name such as `cosyte-cli` is one name,
+ * not the word `cli`, so a token holding a hyphen is left out and the rest are read as page ids are.
+ * An id cannot tell a name from a word, since every id is hyphenated, so a page reads as a
+ * configuration or command reference only when its title uses the surface word too.
+ *
+ * @param {string} text The title.
+ * @returns {string[]} Its words outside hyphenated names, in lower case.
+ */
+function titleWords(text) {
+  return text
+    .split(" ")
+    .filter((token) => !token.includes("-"))
+    .flatMap((token) => contentWords(token));
+}
+
+/**
  * Whether two words are the same word: equal, or one begins with the other and the shorter has at
  * least three letters, so `ack` matches `acks` and `test` matches `testing`.
  *
@@ -1091,7 +1107,9 @@ function checkKinds(pages, kinds, sources, add) {
     }
 
     if (kind === "Reference") {
-      const surface = contentWords(page.name).some((w) => SURFACE_WORDS.has(w));
+      const surface =
+        contentWords(page.name).some((w) => SURFACE_WORDS.has(w)) &&
+        (title === undefined || titleWords(title.value).some((w) => SURFACE_WORDS.has(w)));
       const settings = tableHeaders(page.text).some((table) => isSettingsTable(table.cells));
       if (surface || settings) {
         const held = fields.get(HELD_BY_KEY);

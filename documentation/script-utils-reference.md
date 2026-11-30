@@ -55,13 +55,17 @@ leaves out words read first as nouns, so "Release notes" is a finding), and it h
 begins How, Why or The alternatives. An explanation has no settings table (Key or Option, with a
 Default column) and no numbered H2. A tutorial's H2s are numbered steps, `1. ...` or `Step 1: ...`,
 ending in "What you built" and "Next". Each library has one `limitations` page, in Reference, and no
-other page has a Known limitations or Limitations heading. A page id shares a word with its title and
-does not begin `guides-`, `concepts-` or `core-concepts`. A configuration or command reference names
-the generator or the test that holds it to the code in its front matter,
-`held_by: test/docs-content.test.ts`, and that file names the page's file as a whole path segment.
-`held_by` never names a page: a Markdown or MDX file, or any file under `docs-content/`, is refused.
-Nor does it name a text file that can only mention the page: a `.markdown` or `.txt` file, or a file
-with no extension unless its text begins with `#!`, as a script does.
+other page has a Known limitations or Limitations heading. A page id shares a word with its title
+and does not begin `guides-`, `concepts-` or `core-concepts`. A Reference page is a configuration or
+command reference when its id and its title both use one of the words cli, command, commands,
+config, configuration, environment, options or settings, the title as a word of its own: a title
+that carries it only inside a hyphenated name, such as "The cosyte-cli skill", does not count. A
+configuration or command reference names the generator or the test that holds it to the code in its
+front matter, `held_by: test/docs-content.test.ts`, and that file names the page's file as a whole
+path segment. `held_by` never names a page: a Markdown or MDX file, or any file under
+`docs-content/`, is refused. Nor does it name a text file that can only mention the page: a
+`.markdown` or `.txt` file, or a file with no extension unless its text begins with `#!`, as a
+script does.
 
 ### Example pages
 
