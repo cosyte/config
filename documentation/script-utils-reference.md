@@ -31,6 +31,22 @@ like any other, and its name is scanned as always. A boundary line the file no l
 refused, so a lost heading fails closed, and a file cannot be both left out whole and given a
 boundary.
 
+### One exempt place
+
+Frozen input that must keep a dash byte for byte (a captured fixture a test reads exactly) names the
+one occurrence it keeps, `test/fixtures/frozen-changeset.md exempt at line 14`. The file is read in
+full like any other, and exactly one occurrence on that line is set aside: a second one on the line,
+or one anywhere else in the file, fails as usual. The occurrence must be found where it is declared.
+If the scan sets nothing aside there, the run fails, because either the file changed and the entry
+has outlived it, or the scan cannot see a dash the file is known to hold. So each exempt place is
+also an on-disk proof that the scan read the file, and the OK line counts the places it found. A
+place is declared once, and a file left out whole cannot carry one.
+
+### What a hit says
+
+A hit names its place and nothing else: `path:line` for a tracked file, `LABEL:line` for text read
+with `--stdin`, and the path itself for a file name. The text of the matched line is never printed.
+
 ## The docs-content check: what each kind of page holds
 
 The check reads whether each page holds what its kind asks, the kind being the sidebar category the
@@ -39,13 +55,17 @@ leaves out words read first as nouns, so "Release notes" is a finding), and it h
 begins How, Why or The alternatives. An explanation has no settings table (Key or Option, with a
 Default column) and no numbered H2. A tutorial's H2s are numbered steps, `1. ...` or `Step 1: ...`,
 ending in "What you built" and "Next". Each library has one `limitations` page, in Reference, and no
-other page has a Known limitations or Limitations heading. A page id shares a word with its title and
-does not begin `guides-`, `concepts-` or `core-concepts`. A configuration or command reference names
-the generator or the test that holds it to the code in its front matter,
-`held_by: test/docs-content.test.ts`, and that file names the page's file as a whole path segment.
-`held_by` never names a page: a Markdown or MDX file, or any file under `docs-content/`, is refused.
-Nor does it name a text file that can only mention the page: a `.markdown` or `.txt` file, or a file
-with no extension unless its text begins with `#!`, as a script does.
+other page has a Known limitations or Limitations heading. A page id shares a word with its title
+and does not begin `guides-`, `concepts-` or `core-concepts`. A Reference page is a configuration or
+command reference when its id and its title both use one of the words cli, command, commands,
+config, configuration, environment, options or settings, the title as a word of its own: a title
+that carries it only inside a hyphenated name, such as "The cosyte-cli skill", does not count. A
+configuration or command reference names the generator or the test that holds it to the code in its
+front matter, `held_by: test/docs-content.test.ts`, and that file names the page's file as a whole
+path segment. `held_by` never names a page: a Markdown or MDX file, or any file under
+`docs-content/`, is refused. Nor does it name a text file that can only mention the page: a
+`.markdown` or `.txt` file, or a file with no extension unless its text begins with `#!`, as a
+script does.
 
 ### Example pages
 
@@ -64,6 +84,12 @@ fails once it adds one without a page; no library has an `example-code` count. `
 creates a page: what the example shows, how to run it and what it prints are written by hand. It
 reads and writes each page through one file descriptor, without following a symbolic link; on
 Windows, where Node.js has no `O_NOFOLLOW`, that protection does not apply.
+
+An example can also be a folder at the top of `examples/` whose name does not begin with `_` or `.`,
+as a Terraform module's examples are root modules. A page `example-<name>.md` whose example is the
+folder `examples/<name>/` has its example, and it must be listed under Examples. It is not held to
+the four headings or a Code section, since no one file is its code. No folder is asked for a page,
+because a folder at the top of `examples/` may hold data rather than an example.
 
 ## The internal-reference gate: its axes
 

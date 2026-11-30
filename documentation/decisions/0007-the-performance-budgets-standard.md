@@ -1,9 +1,9 @@
 # 0007: The performance budgets standard
 
-- **Status:** Proposed (2026-11-11). Sections 1 to 5 decide the mechanism. The defaults in section 2
-  are proposals: no package is held to a number until its own budgets file is approved by the
-  repository's owner in review, and nothing here sets one. The floor's rule is an open question for
-  the owner (section 8).
+- **Status:** Accepted (2026-11-28), as the standard in force. Proposed 2026-11-11. Sections 1 to 5
+  decide the mechanism. The defaults in section 2 are proposals: no package is held to a number
+  until its own budgets file is approved by the repository's owner in review, and nothing here sets
+  one. The floor's rule is an open question for the owner (section 8).
 - **Scope:** the limits every `@cosyte/*` package holds its own build to, written in two files
   beside its benchmark suite, and the check that fails a pull request on them: what the files say,
   where the numbers come from, which readings count, and what the check gives up.

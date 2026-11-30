@@ -1,10 +1,10 @@
 # 0005: The performance standard
 
-- **Status:** Proposed (2026-11-10). Sections 1 to 7 decide; section 8 (the results repository)
-  and section 9 (comparisons with other libraries) are a method and a proposal, and decide nothing
-  until they are built. Amended the same day for large inputs: the large-case plan, allocations
-  counted through collections, external memory in the peak, and the long run at a benchmark's
-  largest size that fits (sections 2, 4, 5 and 6).
+- **Status:** Accepted (2026-11-28), as the standard in force. Proposed 2026-11-10. Sections 1 to 7
+  decide; section 8 (the results repository) and section 9 (comparisons with other libraries) are a
+  method and a proposal, and decide nothing until they are built. Amended the same day for large
+  inputs: the large-case plan, allocations counted through collections, external memory in the peak,
+  and the long run at a benchmark's largest size that fits (sections 2, 4, 5 and 6).
 - **Scope:** how every `@cosyte/*` package measures its own performance: what is measured, by which
   instrument, how much noise each instrument has and how that noise was measured, what each one
   cannot detect, how a repository adopts the standard, and how results are kept.

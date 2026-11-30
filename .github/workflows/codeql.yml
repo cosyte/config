@@ -13,7 +13,7 @@ name: CodeQL
 # multi-package release shape cannot use the shared pipeline); that argument is about the CI entry
 # point and does not reach the security workflows, which take no repository-shaped input at all.
 #
-# THE REFERENCE IS A PUBLISHED ONE, PINNED BY ITS COMMIT: `workflows-2026-11-10-398cd4ded647`, the
+# THE REFERENCE IS A PUBLISHED ONE, PINNED BY ITS COMMIT: `workflows-2026-11-29-8c4385954cad`, the
 # reference every shared-workflow call in this repository and in the scaffold this file is derived
 # from names. test/shared-workflow-pins.test.ts fails when any of them differs. A reference at `@main` would deliver every later change to the shared workflow on
 # cosyte/.github's clock, reviewed by nobody here. The reference moves by hand, with every caller
@@ -57,4 +57,4 @@ jobs:
       security-events: write # upload the SARIF to the Security tab
       contents: read # required to resolve the reusable workflow (else contents:none is a startup failure)
       actions: read # read this run's own workflow metadata, which the SARIF upload attaches
-    uses: cosyte/.github/.github/workflows/codeql.yml@398cd4ded647dddd9f2e220ceb042840f59e1426 # workflows-2026-11-10-398cd4ded647
+    uses: cosyte/.github/.github/workflows/codeql.yml@8c4385954cad27276f39241deb085b397e9cf837 # workflows-2026-11-29-8c4385954cad

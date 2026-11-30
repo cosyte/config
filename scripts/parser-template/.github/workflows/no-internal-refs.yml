@@ -31,6 +31,6 @@ permissions:
 
 jobs:
   no-internal-refs:
-    uses: cosyte/.github/.github/workflows/gate-no-internal-refs-install.yml@398cd4ded647dddd9f2e220ceb042840f59e1426 # workflows-2026-11-10-398cd4ded647
+    uses: cosyte/.github/.github/workflows/gate-no-internal-refs-install.yml@8c4385954cad27276f39241deb085b397e9cf837 # workflows-2026-11-29-8c4385954cad
     permissions:
       contents: read

@@ -877,6 +877,22 @@ function contentWords(text) {
 }
 
 /**
+ * The words of a title as a reader reads them: a hyphenated name such as `cosyte-cli` is one name,
+ * not the word `cli`, so a token holding a hyphen is left out and the rest are read as page ids are.
+ * An id cannot tell a name from a word, since every id is hyphenated, so a page reads as a
+ * configuration or command reference only when its title uses the surface word too.
+ *
+ * @param {string} text The title.
+ * @returns {string[]} Its words outside hyphenated names, in lower case.
+ */
+function titleWords(text) {
+  return text
+    .split(" ")
+    .filter((token) => !token.includes("-"))
+    .flatMap((token) => contentWords(token));
+}
+
+/**
  * Whether two words are the same word: equal, or one begins with the other and the shorter has at
  * least three letters, so `ack` matches `acks` and `test` matches `testing`.
  *
@@ -1091,7 +1107,9 @@ function checkKinds(pages, kinds, sources, add) {
     }
 
     if (kind === "Reference") {
-      const surface = contentWords(page.name).some((w) => SURFACE_WORDS.has(w));
+      const surface =
+        contentWords(page.name).some((w) => SURFACE_WORDS.has(w)) &&
+        (title === undefined || titleWords(title.value).some((w) => SURFACE_WORDS.has(w)));
       const settings = tableHeaders(page.text).some((table) => isSettingsTable(table.cells));
       if (surface || settings) {
         const held = fields.get(HELD_BY_KEY);
@@ -1298,10 +1316,16 @@ const EXAMPLE_HEADINGS_TEXT = `${EXAMPLE_HEADINGS.slice(0, -1).join(", ")} and $
  * @param {Map<string, string>} kinds Each listed page's top-level category.
  * @param {{ file: string, text: string }[]} examples The runnable examples.
  * @param {(file: string, line: number, rule: string, message: string) => void} add Records a finding.
+ * @param {string[] | undefined} folders The folders at the top of examples/, by name.
  */
-function checkExamples(pages, kinds, examples, add) {
+function checkExamples(pages, kinds, examples, add, folders) {
   const byName = examplesByName(examples, add);
   const stems = new Set(examples.map((example) => exampleStem(example.file)));
+  // A folder at the top of examples/ is an example too when a page names it: a Terraform module's
+  // example is a root module, a folder of files. No folder is asked for a page, since a folder may
+  // hold data, and a folder example's page is held only to its place under Examples: there is no
+  // one file for a Code section to be written from.
+  const folderNames = new Set(folders);
   const byPage = new Map(pages.map((page) => [page.name, page]));
   for (const [name, example] of byName) {
     const id = `${EXAMPLE_PAGE_PREFIX}${name}`;
@@ -1326,7 +1350,7 @@ function checkExamples(pages, kinds, examples, add) {
     const kind = kinds.get(page.name);
     if (page.name.startsWith(EXAMPLE_PAGE_PREFIX)) {
       const name = page.name.slice(EXAMPLE_PAGE_PREFIX.length);
-      if (!stems.has(name)) {
+      if (!stems.has(name) && !folderNames.has(name)) {
         const tried = Object.keys(EXAMPLE_LANGUAGES)
           .join(", ")
           .replace(/, ([^,]*)$/, " or $1");
@@ -1334,7 +1358,8 @@ function checkExamples(pages, kinds, examples, add) {
           file,
           0,
           "example-page",
-          `there is no example for this page: no ${EXAMPLES_DIR}/${name}${tried}`,
+          `there is no example for this page: no ${EXAMPLES_DIR}/${name}${tried}, and no folder ` +
+            `${EXAMPLES_DIR}/${name}/`,
         );
       } else if (kind !== undefined && kind !== EXAMPLES_CATEGORY) {
         add(
@@ -1431,17 +1456,34 @@ function checkExamplePage(page, example, add) {
  * @throws {DocsContentRefusal} When examples/ is not a directory, or an example cannot be read.
  */
 function readExamples(root) {
+  return readExamplesDir(root).examples;
+}
+
+/**
+ * The runnable examples at the top of examples/, and the names of the folders there that do not
+ * begin with `_` or `.`, each of which a page may name as its example.
+ *
+ * @param {string} root The repository root.
+ * @returns {{ examples: { file: string, text: string }[], folders: string[] }} Both, in name order.
+ * @throws {DocsContentRefusal} When examples/ is there and is not a directory, or cannot be read.
+ */
+function readExamplesDir(root) {
   const dir = join(root, EXAMPLES_DIR);
   const stat = lstatSync(dir, { throwIfNoEntry: false });
-  if (stat === undefined) return [];
+  if (stat === undefined) return { examples: [], folders: [] };
   if (!stat.isDirectory()) throw new DocsContentRefusal(`${dir} is not a directory.`);
   const examples = [];
+  const folders = [];
   for (const entry of readdirOrRefuse(dir)) {
-    if (entry.isDirectory() || !isExampleFile(entry.name)) continue;
+    if (entry.isDirectory()) {
+      if (!entry.name.startsWith("_") && !entry.name.startsWith(".")) folders.push(entry.name);
+      continue;
+    }
+    if (!isExampleFile(entry.name)) continue;
     examples.push({ file: entry.name, text: readOrRefuse(join(dir, entry.name), entry) });
   }
   // In name order: Node lists a directory sorted on Linux and macOS, as readDocsContent relies on.
-  return examples;
+  return { examples, folders };
 }
 
 /**
@@ -1536,13 +1578,14 @@ export function applyDocsContentRatchet(findings, allowance = {}) {
  * Every finding is returned, the ratcheted rules' included: applyDocsContentRatchet sorts out which
  * of those fail for a library. The rules on kinds run once the sidebar parses.
  *
- * @param {{ pages: { name: string, text: string }[], sidebars: string | null, misplaced?: string[], reference?: Map<string, string>, sources?: Map<string, string>, examples?: { file: string, text: string }[] }} input
+ * @param {{ pages: { name: string, text: string }[], sidebars: string | null, misplaced?: string[], reference?: Map<string, string>, sources?: Map<string, string>, examples?: { file: string, text: string }[], exampleFolders?: string[] }} input
  *   `pages` are the `.md` files at the top of docs-content/, by file name without `.md`; `sidebars`
  *   is the text of sidebars.json, or null when there is none; `misplaced` are the paths, relative to
  *   docs-content/, of markdown that is not a top-level `.md` page and is not under api/;
  *   `reference` holds the generated `.md` pages, by their path under api/; `sources` holds the
  *   files `held_by` names, by their path from the repository root; `examples` holds the runnable
- *   examples at the top of examples/, by file name.
+ *   examples at the top of examples/, by file name; `exampleFolders` names the folders there, each
+ *   of which an example page may name as its example.
  * @returns {{ file: string, line: number, rule: keyof typeof DOCS_CONTENT_RULES, message: string }[]}
  *   Every finding, in a stable order.
  */
@@ -1668,7 +1711,7 @@ export function checkDocsContent(input) {
 
   const kinds = pageKinds(sidebars);
   checkKinds(input.pages, kinds, input.sources ?? new Map(), add);
-  checkExamples(input.pages, kinds, input.examples ?? [], add);
+  checkExamples(input.pages, kinds, input.examples ?? [], add, input.exampleFolders);
   return findings;
 }
 
@@ -2649,7 +2692,7 @@ export function readReadme(root) {
  * Read docs-content/ under a repository root.
  *
  * @param {string} root The repository root.
- * @returns {{ pages: { name: string, text: string }[], sidebars: string | null, misplaced: string[], reference: Map<string, string>, sources: Map<string, string>, examples: { file: string, text: string }[], library: string | null }}
+ * @returns {{ pages: { name: string, text: string }[], sidebars: string | null, misplaced: string[], reference: Map<string, string>, sources: Map<string, string>, examples: { file: string, text: string }[], exampleFolders: string[], library: string | null }}
  * @throws {DocsContentRefusal} When the folder is missing or a file in it cannot be read.
  */
 export function readDocsContent(root) {
@@ -2692,7 +2735,7 @@ export function readDocsContent(root) {
     if (lstatSync(path, { throwIfNoEntry: false })?.isFile() !== true) continue;
     sources.set(held, readOrRefuse(path, { isFile: () => true }));
   }
-  const examples = readExamples(root);
+  const { examples, folders } = readExamplesDir(root);
   return {
     pages,
     sidebars,
@@ -2700,6 +2743,7 @@ export function readDocsContent(root) {
     reference,
     sources,
     examples,
+    exampleFolders: folders,
     library: readLibraryName(root),
   };
 }

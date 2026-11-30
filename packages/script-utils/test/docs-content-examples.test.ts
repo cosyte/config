@@ -266,8 +266,81 @@ describe("the example rules", () => {
     const gone = examplePage(READ_NAME);
     expect(check([gone], [])).toEqual([
       "example-read-name.md:0 [example-page] there is no example for this page: no " +
-        "examples/read-name.ts, .mts, .js or .mjs",
+        "examples/read-name.ts, .mts, .js or .mjs, and no folder examples/read-name/",
     ]);
+  });
+
+  it("passes a page whose example is a folder, which is not held to a script's headings", () => {
+    // A Terraform module's example is a root module: a folder of files, not one script.
+    const folder: Page = page("example-complete", "The complete example", "## What it deploys\n");
+    const findings = lines(
+      checkDocsContent({
+        pages: [...basePages(), folder],
+        sidebars: sidebar(["example-complete"]),
+        misplaced: [],
+        examples: [],
+        exampleFolders: ["complete"],
+      }),
+    );
+    expect(findings).toEqual([]);
+  });
+
+  it("fails a folder example's page listed outside Examples", () => {
+    const folder: Page = page("example-complete", "The complete example");
+    const findings = lines(
+      checkDocsContent({
+        pages: [...basePages(), folder],
+        sidebars: JSON.stringify({
+          docs: [
+            "intro",
+            { type: "category", label: "Installation", items: ["installation"] },
+            { type: "category", label: "Quickstart", items: ["quickstart"] },
+            { type: "category", label: "How-to guides", items: ["read-a-field"] },
+            { type: "category", label: "Explanation", items: ["the-model"] },
+            { type: "category", label: "Reference", items: [LIMITATIONS_PAGE, "example-complete"] },
+            { type: "category", label: "Troubleshooting", items: ["troubleshooting"] },
+            "testing-and-quality",
+            "performance",
+          ],
+        }),
+        misplaced: [],
+        examples: [],
+        exampleFolders: ["complete"],
+      }).filter((f) => f.rule === "example-page"),
+    );
+    expect(findings).toEqual([
+      'example-complete.md:0 [example-page] the page is listed in "Reference": an example page is ' +
+        "listed under Examples",
+    ]);
+  });
+
+  it("asks no page of a folder: a folder of data is not an example", () => {
+    expect(
+      lines(
+        checkDocsContent({
+          pages: basePages(),
+          sidebars: sidebar([]),
+          misplaced: [],
+          examples: [],
+          exampleFolders: ["data"],
+        }),
+      ),
+    ).toEqual([]);
+  });
+
+  it("holds a script example to its rules when a folder shares its name", () => {
+    const stale = examplePage({ ...READ_NAME, text: `${READ_NAME.text}console.log("more");\n` });
+    const findings = lines(
+      checkDocsContent({
+        pages: [...basePages(), stale],
+        sidebars: sidebar([stale.name]),
+        misplaced: [],
+        examples: [READ_NAME],
+        exampleFolders: ["read-name"],
+      }),
+    );
+    expect(findings).toHaveLength(1);
+    expect(findings[0]).toContain("[example-code]");
   });
 
   it("fails a Code section that differs from the file", () => {
@@ -482,6 +555,22 @@ describe("reading and writing a repository", () => {
       { file: "a-first.ts", text: "a\n" },
       { file: "b-second.mjs", text: "b\n" },
     ]);
+  });
+
+  it("reads the folders at the top of examples/, leaving out names that begin with _ or .", () => {
+    const dir = repo("folders", {
+      "docs-content/sidebars.json": sidebar([]),
+      "examples/complete/main.tf": "x\n",
+      "examples/minimal/main.tf": "x\n",
+      "examples/_shared/locals.tf": "x\n",
+      "examples/.terraform/x": "x\n",
+      "examples/a-first.ts": "a\n",
+    });
+    expect(readDocsContent(dir).exampleFolders).toEqual(["complete", "minimal"]);
+    expect(
+      readDocsContent(repo("no-folders", { "docs-content/sidebars.json": sidebar([]) }))
+        .exampleFolders,
+    ).toEqual([]);
   });
 
   it("reads no examples from a repository without examples/", () => {

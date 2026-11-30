@@ -8,7 +8,7 @@ description: "How every Cosyte package is tested: a coverage floor that only ris
 This page is the decision record [`documentation/decisions/0004-the-testing-standard.md`](https://github.com/cosyte/config/blob/main/documentation/decisions/0004-the-testing-standard.md) in
 cosyte/config, written out for this site. The record is the source: a change is made there.
 
-- **Status:** Proposed (2026-11-09), for the owner's review before it is accepted
+- **Status:** Accepted (2026-11-28), as the standard in force. Proposed 2026-11-09.
 - **Scope:** every `@cosyte/*` package, and the shared pieces in this repository that carry the
   standard: the `./stryker` and `./mutate` entry points and the `cosyte-mutate` bin of
   `@cosyte/vitest-config` (new), the `cosyte-ratchet` bin and the `./ratchet` and

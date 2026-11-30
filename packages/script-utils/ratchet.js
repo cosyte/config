@@ -231,7 +231,8 @@ export function parseLcov(text, baseDir) {
 /**
  * Find the inline exceptions in a source file: coverage hints (`v8 ignore`, and its `c8` and
  * `istanbul` spellings) and Stryker directives (`Stryker disable`). A reason is the text after
- * ` -- ` in a coverage hint and after `:` in a Stryker directive.
+ * ` -- ` in a coverage hint (after the count of lines, in `next 3 -- reason`) and after `:` in a
+ * Stryker directive.
  *
  * @param {string} text The source.
  * @returns {{ line: number, tool: "coverage" | "mutation", directive: string, reason: string | null }[]}
@@ -242,11 +243,13 @@ export function findExceptionComments(text) {
   const lines = text.split("\n");
   for (const [i, source] of lines.entries()) {
     const coverage =
-      /(?:\/\*|\/\/)\s*(?:v8|c8|istanbul)\s+ignore\s+(next|if|else|start|file)\b(.*?)(?:\*\/|$)/.exec(
+      /(?:\/\*|\/\/)\s*(?:v8|c8|istanbul)\s+ignore\s+(next|if|else|start|file)\b(?:\s+\d+\b)?(.*?)(?:\*\/|$)/.exec(
         source,
       );
     if (coverage !== null) {
-      // Read without a regular expression, so a long run of spaces cannot make it slow.
+      // A count of lines after the directive (`next 3 -- reason`) is matched apart from the text,
+      // so it is no part of the reason. The text is read without a regular expression, so a long
+      // run of spaces cannot make it slow.
       const after = coverage[2].trim();
       const reason = after.startsWith("--") ? after.slice(2).trim() : "";
       found.push({

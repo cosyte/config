@@ -295,6 +295,8 @@ bash node_modules/@cosyte/script-utils/check-no-emdash.sh --self-id
 Exit 0 means the mode completed and found nothing banned. Exit 1 means anything else: a banned form
 was found, an input could not be read, an input was not scanned, a declaration was unusable, or an
 argument was not recognized. There is no third code. Hits and diagnostics go to stderr in every mode.
+A hit names its place and nothing else: `path:line` for a tracked file, `LABEL:line` for `--stdin`,
+and the path for a file name. The text of the matched line is never printed.
 
 `--self-id` prints the sha256 of the copy that is executing, so a repository can prove it is running
 these bytes rather than a fork of them. `--list-scanned` prints the NUL-separated, repo-root-relative
@@ -305,7 +307,9 @@ A repository narrows what is scanned, and only that, through `scripts/check-no-e
 an entry that matches no tracked path is refused. Nothing narrows what is matched: the em dash and
 the en dash, in every encoding, are fixed in the gate, and every tracked file's name is read too. A
 changelog's dated archive can be marked with a boundary line that reads it for the em dash alone or
-not at all. The file's grammar, the encodings and the boundary line are in
+not at all, and frozen input can keep one occurrence at an exempt place, `PATH exempt at line N`,
+which the scan must find there or it fails. The file's grammar, the encodings, the boundary line and
+the exempt place are in
 [the gate reference](https://github.com/cosyte/config/blob/main/documentation/script-utils-reference.md#the-em-dash-gate-what-is-scanned-and-what-is-matched).
 
 ### The README gate
@@ -403,8 +407,8 @@ cosyte-ratchet raise                                     # move floors up to wha
 `check` prints each metric, its floor and its gap to 100, and exits 1 on any drop. With `--base` it
 also holds the change's own code to 100: every changed line coverage counts must have run, and
 every mutant in changed code must be killed, unless an inline comment names its reason
-(`/* v8 ignore next -- reason */` for coverage, `// Stryker disable next-line all: reason` for a
-mutant). It lists every exception it finds in changed code, so the pull request can carry the list,
+(`/* v8 ignore next -- reason */` or `/* v8 ignore next 3 -- reason */` for coverage,
+`// Stryker disable next-line all: reason` for a mutant). It lists every exception it finds in changed code, so the pull request can carry the list,
 and an exception with no reason fails. With `--base` it also reads the floor file as it was at the
 merge base and exits 1 when the change lowered any floor in it or removed one; raising a floor or
 adding one passes. `raise` never lowers a floor. Exit 2 means an input could not be read: the floor

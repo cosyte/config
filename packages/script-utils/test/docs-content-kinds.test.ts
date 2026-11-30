@@ -552,6 +552,26 @@ describe("reference-source", () => {
     ]);
   });
 
+  it("reads a surface word in the id only when the title uses it as a word of its own", () => {
+    // `cosyte-cli` is the name of a skill, not a command reference: its title says so, and it
+    // carries `cli` only inside that hyphenated name. The same id under a title that names the
+    // command line as a word is a command reference.
+    expect(
+      found("reference-source", [
+        { kind: "Reference", page: page("cosyte-cli", "The cosyte-cli skill") },
+        { kind: "Reference", page: page("settings-sync", "The `settings-sync` package") },
+        { kind: "Reference", page: page("example-cli", "The example CLI") },
+        { kind: "Reference", page: page("tool-options", "Tool options, kinds and profiles") },
+        // No title to read: the id alone decides, as it did before titles were read.
+        { kind: "Reference", page: { name: "cli", text: "---\nid: cli\n---\n" } },
+      ]),
+    ).toEqual([
+      'example-cli.md:0 [reference-source] a configuration or command reference: name the generator or the test that holds every entry to the code in "held_by:" in the front matter',
+      'tool-options.md:0 [reference-source] a configuration or command reference: name the generator or the test that holds every entry to the code in "held_by:" in the front matter',
+      'cli.md:0 [reference-source] a configuration or command reference: name the generator or the test that holds every entry to the code in "held_by:" in the front matter',
+    ]);
+  });
+
   it("reports an empty held_by, one that is not a file in the repository, and one that never names the page", () => {
     const sources = new Map([
       ["test/docs.test.ts", "checks configuration-reference.md entry by entry"],

@@ -273,6 +273,12 @@ export interface DocsContentInput {
    * sees no examples, and any example page is one whose example is gone.
    */
   examples?: { file: string; text: string }[];
+  /**
+   * The folders at the top of examples/ whose names do not begin with `_` or `.`. An example page
+   * may name one as its example, as a Terraform module's root-module examples are folders; such a
+   * page is held only to its place under Examples. No folder is asked for a page.
+   */
+  exampleFolders?: string[];
 }
 
 /** One finding. */

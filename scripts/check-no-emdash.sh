@@ -83,7 +83,8 @@
 # call is tested and refused BY NAME, and the EXIT trap reduces any status that is neither
 # 0 nor 1 to 1 and says which one it reduced.
 #
-# Hits and diagnostics go to STDERR in every mode. STDOUT carries the human OK line in
+# Hits and diagnostics go to STDERR in every mode, and a hit is its PLACE alone (`path:line`,
+# `LABEL:line`, or a file name): see fail_with_hits. STDOUT carries the human OK line in
 # the two SCANNING modes and the machine output in the two REPORTING modes, never both
 # in one mode: `--list-scanned` is piped into a comparison and `--self-id` into a digest
 # equality, and a progress line on either would corrupt the thing reading it.
@@ -118,7 +119,7 @@
 #   * A repo with no such file declares no exclusions.
 #   * The declaration file is itself tracked and is SCANNED LIKE ANY OTHER TRACKED
 #     FILE. It is not self-excluding.
-#   * A BOUNDARY is the one entry that names part of a file rather than a whole one:
+#   * A BOUNDARY names part of a file rather than a whole one:
 #
 #       CHANGELOG.md em-only below ## Released before this file was generated
 #       CHANGELOG.md unread below ## Released before this file was generated
@@ -134,6 +135,18 @@
 #     entry and the run exits 1, so a lost heading fails closed instead of widening what
 #     is left out. A path may carry one boundary, and a path the declaration also leaves
 #     out whole is refused, since it cannot be both.
+#   * An EXEMPT PLACE names one occurrence on one line of one file:
+#
+#       test/fixtures/frozen-changeset.md exempt at line 14
+#
+#     It is for frozen input that must keep a dash byte for byte. The path is ONE EXACT
+#     TRACKED PATH and the line a number from 1 that the file has. The file is read in
+#     full like any other, and exactly ONE occurrence on that line is set aside: a second
+#     one on the line, or one anywhere else in the file, is a hit. The occurrence must be
+#     FOUND: if the scan sets nothing aside there, the entry has outlived its subject or
+#     the scan cannot see a dash it is known to hold, and the run exits 1. Each exempt
+#     place is therefore an on-disk proof that the scan read the file. A place may be
+#     declared once, and a path the declaration leaves out whole is refused with one.
 #
 # AN ENTRY IS THE LINE VERBATIM: nothing is trimmed off either end, because a path is
 # bytes and trimming would invent a second spelling for one entry. A line carrying
@@ -352,8 +365,10 @@ A repository leaves paths out in scripts/check-no-emdash.exclude: one per line, 
 in / covers everything beneath it, # starts a comment. A changelog archive is named by a boundary,
 `PATH em-only below LINE` or `PATH unread below LINE`: from the first line of PATH equal to LINE to
 the end, em-only reads for the em dash alone and unread reads nothing; above it, both dashes as
-usual. Exit 0 means the mode completed and found nothing banned; exit 1 means anything else. Under
-CI, --help exits 1: it checks nothing.
+usual. `PATH exempt at line N` sets aside one occurrence on line N of PATH, which the scan must
+find; anything else in PATH is read as usual. A hit is reported by its place, path:line. Exit 0
+means the mode completed and found nothing banned; exit 1 means anything else. Under CI, --help
+exits 1: it checks nothing.
 USAGE
 }
 
@@ -605,6 +620,12 @@ BOUND_MODE=()
 BOUND_TEXT=()
 BOUND_LINE=()
 BOUNDARY_SHAPE='^([^ ]+) (em-only|unread) below (.+)$'
+# A declared exempt place, one index per entry: the path and the line. The FOUND flag is set when
+# the scan sets that occurrence aside, and an exemption the scan never used refuses the run.
+EXEMPT_PATH=()
+EXEMPT_LINE=()
+EXEMPT_FOUND=()
+EXEMPT_SHAPE='^([^ ]+) exempt at line ([1-9][0-9]*)$'
 refuse_declaration() {
   local line="$1" entry="$2" what="$3"
   echo "ERROR: check-no-emdash - unusable entry in ${DECLARATION}, line ${line}: ${entry}" >&2
@@ -676,6 +697,45 @@ if is_tracked "$DECLARATION"; then
       BOUND_LINE+=("$b_line")
       continue
     fi
+
+    # AN EXEMPT PLACE names one line of one file, where exactly one occurrence is set aside. The
+    # file is still read in full: any other occurrence in it, on that line or another, is a hit.
+    # The occurrence must be FOUND, or the run refuses: an exemption the scan did not use has either
+    # outlived its subject or sits over a scan that cannot see a dash it is known to hold, and both
+    # are holes. That makes each exempt place an on-disk proof that the scan reads what it says.
+    if [[ $entry =~ $EXEMPT_SHAPE ]]; then
+      x_path=${BASH_REMATCH[1]}
+      x_line=${BASH_REMATCH[2]}
+      case $x_path in
+        /* | ./* | *..* | */)
+          refuse_declaration "$lineno" "$entry" \
+            "An exempt place names ONE tracked file, anchored at the repository root: not absolute, not ./, no .., and not a directory."
+          ;;
+      esac
+      if ! is_tracked "$x_path"; then
+        refuse_declaration "$lineno" "$entry" \
+          "No tracked file is spelled ${x_path}. An exemption that has outlived its file is a hole nobody is looking at."
+      fi
+      if [ ! -f "$x_path" ] || [ ! -r "$x_path" ]; then
+        refuse_declaration "$lineno" "$entry" \
+          "${x_path} is not a readable regular file, so the place cannot be looked for."
+      fi
+      for i in "${!EXEMPT_PATH[@]}"; do
+        if [ "${EXEMPT_PATH[$i]}" = "$x_path" ] && [ "${EXEMPT_LINE[$i]}" = "$x_line" ]; then
+          refuse_declaration "$lineno" "$entry" \
+            "An earlier entry already exempts that line. One place is one entry."
+        fi
+      done
+      x_count=$(grep -c '' -- "$x_path" 2> /dev/null || true)
+      if [ -z "$x_count" ] || [ "${#x_line}" -gt 9 ] || [ "$x_line" -gt "$x_count" ]; then
+        refuse_declaration "$lineno" "$entry" \
+          "${x_path} has ${x_count:-no} line(s), so there is no line ${x_line} to exempt a place on."
+      fi
+      EXEMPT_PATH+=("$x_path")
+      EXEMPT_LINE+=("$x_line")
+      EXEMPT_FOUND+=(0)
+      continue
+    fi
     case $entry in
       /*)
         refuse_declaration "$lineno" "$entry" \
@@ -743,6 +803,15 @@ for i in "${!BOUND_PATH[@]}"; do
     echo "ERROR: check-no-emdash - ${DECLARATION} both leaves out ${BOUND_PATH[$i]} and" >&2
     echo "       declares a boundary in it. A file is either left out whole or read up to its" >&2
     echo "       boundary; delete one of the two entries." >&2
+    exit 1
+  fi
+done
+# The same for an exempt place: a file left out whole is not read, so a place in it is never found.
+for i in "${!EXEMPT_PATH[@]}"; do
+  if is_excluded "${EXEMPT_PATH[$i]}"; then
+    echo "ERROR: check-no-emdash - ${DECLARATION} both leaves out ${EXEMPT_PATH[$i]} and exempts a place in it." >&2
+    echo "       A file left out whole is not read, so the place could never be found; delete" >&2
+    echo "       one of the two entries." >&2
     exit 1
   fi
 done
@@ -893,9 +962,21 @@ if [ "$MODE" = files ] || [ "$MODE" = stdin ]; then
   fi
 fi
 
+# A HIT NAMES THE PLACE, NEVER THE TEXT. Each line of "$2" is a place: `path:line` for a file,
+# `LABEL:line` for stdin, or a tracked file's name (which is its own place). Nothing from the
+# matched line itself reaches the report: a report about a finding that quotes the line is a
+# second copy of whatever else that line held, in a log that was never meant to hold it. The
+# scans below run grep with -o, so each match is the banned form alone, and drop that too.
 fail_with_hits() {
-  local what="$1" hits="$2"
-  echo "$hits" >&2
+  local what="$1" hits="$2" place previous=''
+  # One line per place: a line holding several dashes is one place. The hit lists keep one entry
+  # per occurrence until here, because an exempt place sets aside exactly one of them.
+  while IFS= read -r place; do
+    if [ "$place" != "$previous" ]; then
+      printf '%s\n' "$place" >&2
+    fi
+    previous=$place
+  done <<< "$hits"
   echo "" >&2
   echo "ERROR: check-no-emdash - em or en dash (U+2014 or U+2013, or an encoded form) found in ${what}." >&2
   echo "       We never use em or en dashes (founder directive; 06-brand/voice-and-tone.md)." >&2
@@ -952,9 +1033,18 @@ if [ "$MODE" = stdin ]; then
     echo "       report green from a scan that read nothing." >&2
     exit 1
   fi
-  HITS=$(grep -nP -e "$PATTERN" -- "$STDINBUF" 2>> "$ERRLOG" || true)
+  HITS=$(grep -n -o -P -e "$PATTERN" -- "$STDINBUF" 2>> "$ERRLOG" || true)
   refuse_if_incomplete
-  [ -n "$HITS" ] && fail_with_hits "$LABEL" "$HITS"
+  if [ -n "$HITS" ]; then
+    # `N:<form>` per match; the place is the label and N.
+    places=''
+    while IFS= read -r hit; do
+      [ -n "$hit" ] || continue
+      places="${places:+${places}
+}${LABEL}:${hit%%:*}"
+    done <<< "$HITS"
+    fail_with_hits "$LABEL" "$places"
+  fi
   echo "check-no-emdash: OK (no em or en dashes in ${LABEL})"
   exit 0
 fi
@@ -1061,9 +1151,23 @@ fi
 NAME_HITS=$(grep -z -a -P -e "$PATTERN" < "$NAMELIST" 2>> "$ERRLOG" | tr '\0' '\n' || true)
 refuse_if_incomplete
 
-HITS=$(xargs -0 -r grep -H -nP -e "$PATTERN" -- < "$SCANLIST" 2>> "$ERRLOG" || true)
+HITS=$(xargs -0 -r grep -H -n -o -P -e "$PATTERN" -- < "$SCANLIST" 2>> "$ERRLOG" || true)
 
 refuse_if_incomplete
+
+# Each hit is `./path:N:<form>`, one per match. No banned form holds a colon, so the text after
+# the last colon is the form, and what is left is the place. The `./` is grep's, not the path's.
+place_of() {
+  local hit="${1%:*}"
+  printf '%s' "${hit#./}"
+}
+PLACES=''
+while IFS= read -r hit; do
+  [ -n "$hit" ] || continue
+  PLACES="${PLACES:+${PLACES}
+}$(place_of "$hit")"
+done <<< "$HITS"
+HITS=$PLACES
 
 # The files with a declared boundary. Every hit is found with the full pattern first, so
 # the line numbers are the file's own; a hit above the boundary line stands, and a hit at
@@ -1073,7 +1177,7 @@ for i in "${!BOUND_PATH[@]}"; do
   b_path=${BOUND_PATH[$i]}
   b_line=${BOUND_LINE[$i]}
   b_mode=${BOUND_MODE[$i]}
-  b_hits=$(grep -H -nP -e "$PATTERN" -- "./${b_path}" 2>> "$ERRLOG" || true)
+  b_hits=$(grep -H -n -o -P -e "$PATTERN" -- "./${b_path}" 2>> "$ERRLOG" || true)
   refuse_if_incomplete
   while IFS= read -r hit; do
     [ -n "$hit" ] || continue
@@ -1087,7 +1191,7 @@ for i in "${!BOUND_PATH[@]}"; do
     fi
     if [ "$keep" -eq 1 ]; then
       HITS="${HITS:+${HITS}
-}${hit}"
+}$(place_of "$hit")"
     fi
   done <<< "$b_hits"
   if [ "$b_mode" = em-only ]; then
@@ -1096,6 +1200,39 @@ for i in "${!BOUND_PATH[@]}"; do
     bounded_note="${bounded_note}, ${b_path} from line ${b_line} not read"
   fi
 done
+
+# The exempt places: each sets aside ONE hit at exactly its place, and each must have one to set
+# aside. A hit list holds one line per occurrence, so a second occurrence on an exempt line stays.
+exempt_note=''
+if [ "${#EXEMPT_PATH[@]}" -gt 0 ]; then
+  KEPT=''
+  while IFS= read -r place; do
+    [ -n "$place" ] || continue
+    set_aside=0
+    for i in "${!EXEMPT_PATH[@]}"; do
+      if [ "${EXEMPT_FOUND[$i]}" -eq 0 ] && [ "$place" = "${EXEMPT_PATH[$i]}:${EXEMPT_LINE[$i]}" ]; then
+        EXEMPT_FOUND[$i]=1
+        set_aside=1
+        break
+      fi
+    done
+    if [ "$set_aside" -eq 0 ]; then
+      KEPT="${KEPT:+${KEPT}
+}${place}"
+    fi
+  done <<< "$HITS"
+  HITS=$KEPT
+  for i in "${!EXEMPT_PATH[@]}"; do
+    if [ "${EXEMPT_FOUND[$i]}" -ne 1 ]; then
+      echo "ERROR: check-no-emdash - the exempt place ${EXEMPT_PATH[$i]}:${EXEMPT_LINE[$i]} holds no em or en dash the scan found." >&2
+      echo "       Either the file changed and the entry in ${DECLARATION} has outlived its subject," >&2
+      echo "       or the scan cannot see a dash it is known to hold. Restore the file, or correct" >&2
+      echo "       or delete the entry. Refusing to report green over an exemption nobody used." >&2
+      exit 1
+    fi
+  done
+  exempt_note=", ${#EXEMPT_PATH[@]} exempt place(s), each found where it is declared"
+fi
 
 if [ -n "$NAME_HITS" ] && [ -n "$HITS" ]; then
   fail_with_hits "the tracked file names and the tracked files listed above" \
@@ -1106,4 +1243,4 @@ fi
 
 echo "check-no-emdash: OK (no em or en dashes in ${scanned} of ${#TRACKED[@]} tracked file(s)" \
   "or their names; ${gitlinks} gitlink(s) skipped, ${self_excluded} excluded as the" \
-  "implementation under scan, ${declared_excluded} excluded by ${DECLARATION}${bounded_note})"
+  "implementation under scan, ${declared_excluded} excluded by ${DECLARATION}${bounded_note}${exempt_note})"

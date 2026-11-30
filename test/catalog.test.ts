@@ -272,12 +272,13 @@ describe("check --npm, against each library's latest release", () => {
 
   it("exits 1 when a release moved the line or the engines range", async () => {
     const { fetchManifest } = npm((m) => {
-      m.get("@cosyte/dates")!.version = "0.2.0";
+      // A line no library has reached, so the case holds whatever line the catalog carries.
+      m.get("@cosyte/dates")!.version = "0.9.0";
       m.get("@cosyte/fhir")!.engines = { node: ">=24.0.0" };
     });
     const r = await runMain(["check", "--npm"], fetchManifest);
     expect(r.code).toBe(1);
-    expect(r.out).toMatch(/\.line: committed "0\.1", npm's latest release says "0\.2"/);
+    expect(r.out).toMatch(/\.line: committed "0\.\d+", npm's latest release says "0\.9"/);
     expect(r.out).toContain('npm\'s latest release says ">=24.0.0"');
   });
 

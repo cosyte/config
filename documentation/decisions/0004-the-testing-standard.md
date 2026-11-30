@@ -1,6 +1,6 @@
 # 0004: The testing standard: a ratchet to 100, a change's own code at 100, mutation and property testing
 
-- **Status:** Proposed (2026-11-09), for the owner's review before it is accepted
+- **Status:** Accepted (2026-11-28), as the standard in force. Proposed 2026-11-09.
 - **Scope:** every `@cosyte/*` package, and the shared pieces in this repository that carry the
   standard: the `./stryker` and `./mutate` entry points and the `cosyte-mutate` bin of
   `@cosyte/vitest-config` (new), the `cosyte-ratchet` bin and the `./ratchet` and
