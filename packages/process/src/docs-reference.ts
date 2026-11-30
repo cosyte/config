@@ -280,6 +280,33 @@ function commentHeadings(project: ProjectReflection): string[] {
   return found.sort();
 }
 
+/**
+ * Write the type a `@throws` tag names into the tag's text, as code, ahead of what it says.
+ *
+ * TypeDoc keeps the `{Type}` of a `@throws` tag only as an annotation beside the text (the
+ * `preservedTypeAnnotationTags` option), and the markdown plugin prints the text alone, so without
+ * this the page says when a function throws and never what.
+ *
+ * @internal
+ */
+function throwsTypesIntoText(project: ProjectReflection): void {
+  for (const reflection of Object.values(project.reflections)) {
+    if (reflection.comment === undefined) continue;
+    // Only `@throws` keeps its annotation (`preservedTypeAnnotationTags`), so any tag that carries
+    // one is a `@throws`. The annotation is the braces and what is between them.
+    for (const tag of reflection.comment.blockTags) {
+      if (tag.typeAnnotation === undefined) continue;
+      const type = tag.typeAnnotation.slice(1, -1).trim();
+      tag.content = [
+        { kind: "code", text: `\`${type}\`` },
+        { kind: "text", text: " " },
+        ...tag.content,
+      ];
+      delete tag.typeAnnotation;
+    }
+  }
+}
+
 /** The tags with which TypeDoc leaves a reflection out of its output. @internal */
 const HIDING_TAGS = ["@hidden", "@ignore"] as const;
 
@@ -355,6 +382,9 @@ export async function buildReference(cwd: string): Promise<ReferenceResult> {
       // page per module; kept so a change of that default cannot add one.
       readme: "none",
       excludeExternals: true,
+      // TypeDoc drops the `{Type}` a `@throws` tag names unless told to keep it, and the type is
+      // what a caller reads the tag for.
+      preservedTypeAnnotationTags: ["@throws" as const],
       // No tag hides a public export (keepHiddenReflections takes care of the others).
       excludeInternal: false,
       skipErrorChecking: true,
@@ -384,6 +414,7 @@ export async function buildReference(cwd: string): Promise<ReferenceResult> {
     }
     const undocumented = undocumentedExports(project);
     const headings = commentHeadings(project);
+    throwsTypesIntoText(project);
     // The sources are read for the findings above and left out of the pages: a "Defined in" line
     // carries a line number, which would make every edit to a source file a change to the pages.
     for (const reflection of Object.values(project.reflections)) {
