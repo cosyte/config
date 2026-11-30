@@ -15,6 +15,9 @@
   },
   "license": "MIT",
   "author": "Cosyte <hello@cosyte.com> (https://cosyte.com)",
+  "engines": {
+    "node": ">=22.14"
+  },
   "publishConfig": {
     "access": "public",
     "provenance": true
