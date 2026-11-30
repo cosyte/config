@@ -85,6 +85,12 @@ creates a page: what the example shows, how to run it and what it prints are wri
 reads and writes each page through one file descriptor, without following a symbolic link; on
 Windows, where Node.js has no `O_NOFOLLOW`, that protection does not apply.
 
+An example can also be a folder at the top of `examples/` whose name does not begin with `_` or `.`,
+as a Terraform module's examples are root modules. A page `example-<name>.md` whose example is the
+folder `examples/<name>/` has its example, and it must be listed under Examples. It is not held to
+the four headings or a Code section, since no one file is its code. No folder is asked for a page,
+because a folder at the top of `examples/` may hold data rather than an example.
+
 ## The internal-reference gate: its axes
 
 `runInternalRefsScan(config)` takes these axes. `CONFIG_AXES` in

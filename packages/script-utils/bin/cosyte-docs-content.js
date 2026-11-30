@@ -35,7 +35,9 @@ it", "Expected output" (holding a fenced block) and "Code", in that order. The C
 the end of the page and is the example's file: --write writes it from the file before the check
 runs, and without --write a Code section that differs from the file is a finding. --write never
 creates a page; what an example shows, how to run it and what it prints are written by hand. The
-ratchet holds these rules too, at each library's recorded count of examples with no page.
+ratchet holds these rules too, at each library's recorded count of examples with no page. A page
+whose example is a folder, examples/<name>/, has its example and is listed under Examples; it is
+not held to the headings or the Code section, and no folder is asked for a page.
 
 Each TypeScript or JavaScript sample in README.md and the pages is read for what it prints: a
 console, logger or printer call never passes a value that identifies a person, such as
