@@ -152,7 +152,8 @@ applicable checks even if the `opened` event was fine.
    "`RELEASE_PR_TOKEN`" below). Scope it narrowly: a fine-grained PAT with `Contents: read+write`,
    `Pull requests: read+write`, `Metadata: read` on the repositories that secret is shared with, and
    nothing else. It does **not** need `Workflows: write`, because `pnpm run version` only changes
-   `packages/*/package.json`, `packages/*/CHANGELOG.md` and `.changeset/`.
+   `packages/*/package.json`, `packages/*/CHANGELOG.md`, `packages/script-utils/catalog.json` and
+   `.changeset/`.
 3. Close the stuck PR and push any trivial commit to `main` (or re-run the `Release` workflow) so the
    `version` job opens a fresh PR under the new token. The old PR cannot be rescued: its head sha was
    pushed by the wrong identity and no check will ever attach to it.

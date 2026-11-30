@@ -240,7 +240,11 @@ jobs:
       # libraries, and a library's own check of it is advisory, so this is where a stale one is
       # refused: asked only when the publish arm has something to publish, against each library's
       # latest release on npm (the public registry, no credential), before an approver is asked for
-      # anything. A red here: `node scripts/catalog.mjs write --npm`, a patch changeset, and release.
+      # anything. The version arm's `pnpm run version` writes the catalog from npm before
+      # `changeset version`, so a version commit carries a fresh one; a red here means a library
+      # released after the Version Packages pull request was last refreshed. Re-run this workflow on
+      # the latest push to main, which refreshes it, or run `node scripts/catalog.mjs write --npm`,
+      # commit it with a patch changeset, and release.
       - name: The catalog must match every library's latest npm release
         if: ${{ steps.pending.outputs.has-changesets == 'false' && steps.unpublished.outputs.has-unpublished == 'true' }}
         run: node scripts/catalog.mjs check --npm
@@ -346,7 +350,8 @@ jobs:
           # SCOPE IT NARROWLY when creating it: a fine-grained PAT with `Contents: read+write`,
           # `Pull requests: read+write`, `Metadata: read` on this repo and nothing else. It does NOT
           # need `Workflows: write`: `pnpm run version` changes `packages/*/package.json`,
-          # `packages/*/CHANGELOG.md` and `.changeset/`, none of which is under `.github/workflows/`.
+          # `packages/*/CHANGELOG.md`, `packages/script-utils/catalog.json` and `.changeset/`, none of
+          # which is under `.github/workflows/`.
           #
           # NOTE THE ABSENCE OF ANY npm CREDENTIAL HERE, AND OF `id-token: write` ON THIS JOB. That
           # absence is a control, not an oversight: see the `publish:` comment above.

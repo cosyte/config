@@ -315,3 +315,17 @@ describe("check --npm, against each library's latest release", () => {
     expect(run(["check", "--npm", "--root", "/tmp"]).code).toBe(2);
   });
 });
+
+describe("the release refreshes the catalog", () => {
+  // A library's release moves its line or description on npm, and the publish arm of release.yml
+  // refuses a catalog that is behind (`check --npm`). The version step regenerates the catalog from
+  // npm first, so the Version Packages pull request carries a fresh one and the publish it leads to
+  // is not refused for a library's release that landed in between.
+  it("runs `catalog.mjs write --npm` before `changeset version` in the root version script", () => {
+    const manifest = JSON.parse(
+      readFileSync(join(import.meta.dirname, "..", "package.json"), "utf8"),
+    );
+    const steps = String(manifest.scripts?.version ?? "").split(" && ");
+    expect(steps).toEqual(["node scripts/catalog.mjs write --npm", "changeset version"]);
+  });
+});

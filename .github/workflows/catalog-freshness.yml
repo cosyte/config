@@ -7,10 +7,12 @@ name: Catalog freshness
 # the same question before anything is published. A library's own catalog check is advisory, so
 # this run is where a stale catalog turns red.
 #
-# A RED RUN means a library has released a line the catalog does not carry. Run
-# `node scripts/catalog.mjs write --npm`, commit the result with a patch changeset for
-# @cosyte/script-utils, and release it. A package the tiers file marks as not on npm is carried
-# from the committed catalog; its record is graded by `check --self` in CI.
+# A RED RUN means a library has released a line the catalog does not carry. It blocks no release:
+# the root `version` script runs `node scripts/catalog.mjs write --npm` before `changeset version`,
+# so every Version Packages pull request carries a catalog fresh from npm. To ship the fresh catalog
+# in @cosyte/script-utils without waiting for its next change, run that command, commit the result
+# with a patch changeset for @cosyte/script-utils, and release it. A package the tiers file marks as
+# not on npm is carried from the committed catalog; its record is graded by `check --self` in CI.
 #
 # Read-only and credential-free: the registry is public, nothing is installed (the script and the
 # module it imports have no dependencies), and nothing is written.
