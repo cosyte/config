@@ -1771,7 +1771,7 @@ class PhiScan {
    * @param {string} content
    * @param {import("./phi-scan.js").AllowList} allow
    * @param {string} filePath The target's repo-relative path, for a path-scoped `EMAIL`.
-   * @returns {{ segment: string, reason: string, value: string }[]}
+   * @returns {{ segment: string, reason: string, value: string, index: number }[]}
    */
   commonShapeMatches(content, allow, filePath) {
     const found = [];
@@ -1779,7 +1779,7 @@ class PhiScan {
       const value = m[0];
       if (allow.ids.has(value.toUpperCase())) continue;
       if (allow.ids.has(value.replace(/\D/g, ""))) continue;
-      found.push({ segment: "(ssn)", reason: "dashed SSN pattern", value });
+      found.push({ segment: "(ssn)", reason: "dashed SSN pattern", value, index: m.index });
     }
     // FINDING IS UNCHANGED; ONLY CLEARING LOOKS FURTHER BACK. The pattern below decides which
     // addresses are found, and it is the one the floor has always used. Its `\b` lets a match
@@ -1793,7 +1793,12 @@ class PhiScan {
       const address = withRunBefore(content, m.index, m[0]).toLowerCase();
       if (allow.emails.has(address)) continue;
       if (allow.fileEmails.get(filePath)?.has(address)) continue;
-      found.push({ segment: "(email)", reason: "email with non-test domain", value: m[0] });
+      found.push({
+        segment: "(email)",
+        reason: "email with non-test domain",
+        value: m[0],
+        index: m.index,
+      });
     }
     return found;
   }
@@ -1850,8 +1855,17 @@ class PhiScan {
     // carries, and reading that back off the text of a path is a parse of the engine's own prose.
     if (target.origin !== undefined) this.indexLoci.add(locus);
 
+    // A FLOOR HIT IN THE RAW BYTES NAMES ITS LINE, and a line ends at CR LF, CR or LF alike, so a
+    // CR-only HL7 file reports the line the value is on rather than line 1. The line starts are
+    // found once per file, and only when there is a hit to place, so the cost stays linear in the
+    // file's length however many hits it holds. A hit in the escape-decoded view below names no
+    // line, because a decoded `\n` escape is a line break the file does not have.
     const rawMatches = this.commonShapeMatches(text, allow, target.path);
-    for (const m of rawMatches) hits.push({ path: locus, segment: m.segment, reason: m.reason });
+    const lineOf = rawMatches.length > 0 ? lineLocator(text) : null;
+    for (const m of rawMatches) {
+      const line = lineOf === null ? "" : ` line ${String(lineOf(m.index))}`;
+      hits.push({ path: locus, segment: `${m.segment}${line}`, reason: m.reason });
+    }
     const rawDetected = this.runDetector(locus, text, buf, allow, hits, "");
     const rawFound = this.runPlugins(target.path, locus, text, buf, allow, hits, "");
 
@@ -2585,6 +2599,33 @@ function withRunBefore(content, index, matched) {
   // `charAt(-1)` is the empty string, which the class does not match, so the loop stops at 0.
   while (/[\w.%+-]/.test(content.charAt(start - 1))) start -= 1;
   return content.slice(start, index) + matched;
+}
+
+/**
+ * The one-based line of an offset in `text`, as a function.
+ *
+ * A LINE ENDS AT CR LF, CR OR LF, EACH ONE LINE END. Counting LF alone put every hit in a CR-only
+ * file (HL7 v2 on the wire ends its segments with CR) on line 1. The line starts are found in one
+ * pass and each offset is placed by binary search, so placing every hit in a file costs time in
+ * proportion to its length plus a logarithm per hit; counting from the start of the file for each
+ * hit made a file with a hit on every line quadratic.
+ *
+ * @param {string} text
+ * @returns {(offset: number) => number}
+ */
+function lineLocator(text) {
+  const starts = [0];
+  for (const m of text.matchAll(/\r\n|\r|\n/g)) starts.push(m.index + m[0].length);
+  return (offset) => {
+    let lo = 0;
+    let hi = starts.length - 1;
+    while (lo < hi) {
+      const mid = (lo + hi + 1) >> 1;
+      if (starts[mid] <= offset) lo = mid;
+      else hi = mid - 1;
+    }
+    return lo + 1;
+  };
 }
 
 /**

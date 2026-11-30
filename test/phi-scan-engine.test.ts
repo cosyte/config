@@ -36,7 +36,7 @@ const SSN_DIGITS = "123456789";
  * "the scanner reported it" and the payload is not one. An assertion that looked for the payload
  * would pass over a scanner that echoes bytes it never graded, and fail over one working correctly.
  */
-const SSN_FINDING = "segment=(ssn) (dashed SSN pattern)";
+const SSN_FINDING = "segment=(ssn) line 1 (dashed SSN pattern)";
 
 const CODES = { clean: 0, hits: 1, refuse: 2 } as const;
 

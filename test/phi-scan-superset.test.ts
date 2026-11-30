@@ -354,8 +354,8 @@ describe("the guarantees, graded as guarantees rather than as behaviour that hap
       expect(found.code, found.out).toBe(1);
       // POSITION: the path, the locator inside it, and the rule that fired.
       expect(found.out).toContain("HIT: test/fixtures/bad.txt");
-      expect(found.out).toContain("segment=(ssn) (dashed SSN pattern)");
-      expect(found.out).toContain("segment=(email) (email with non-test domain)");
+      expect(found.out).toContain("segment=(ssn) line 1 (dashed SSN pattern)");
+      expect(found.out).toContain("segment=(email) line 1 (email with non-test domain)");
       // ...and NOT the matched value, on either branch.
       expect(found.out).not.toContain(SSN);
       expect(found.out).not.toContain(UNDECLARED_EMAIL);

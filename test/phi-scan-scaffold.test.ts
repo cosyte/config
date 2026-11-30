@@ -113,7 +113,7 @@ const PAYLOAD_BODY = "contact rivera.jordan@stmarysclinic.example.org ssn 123-45
  * emitted scanner's engine prints a position and never the matched token (`phi-safety` P4), so this
  * is the observable for "the scanner found it" and the payload's own text is not one.
  */
-const SSN_FINDING = "segment=(ssn) (dashed SSN pattern)";
+const SSN_FINDING = "segment=(ssn) line 1 (dashed SSN pattern)";
 /** The one token that must never appear in a refusal: it is off the link target. */
 const TARGET_TOKEN = "rivera";
 

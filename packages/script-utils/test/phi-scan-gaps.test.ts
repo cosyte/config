@@ -40,7 +40,7 @@ import { exemptsMarkdown, runPhiScan } from "../phi-scan.js";
 /** A synthetic dashed identifier the cross-cutting floor detects. Never issued by anyone. */
 const SSN = "123-45-6789";
 /** What a report of it LOOKS LIKE: a locator and the rule, never the token (`phi-safety` P4). */
-const SSN_FINDING = "segment=(ssn) (dashed SSN pattern)";
+const SSN_FINDING = "segment=(ssn) line 1 (dashed SSN pattern)";
 
 const CODES = { clean: 0, hits: 1, refuse: 2 } as const;
 

@@ -19,7 +19,11 @@
 export interface Hit {
   /** The reported locus: the target's repo-relative path, plus an origin label when it has one. */
   path: string;
-  /** A locator inside the target: `(ssn)`, `(email)`, or a field id from a per-standard detector. */
+  /**
+   * A locator inside the target: `(ssn)` or `(email)` from the floor, or a field id from a
+   * per-standard detector, followed by ` line <n>` where the line is known. A floor hit in the raw
+   * bytes always names its line, counting CR LF, CR and LF each as one line end.
+   */
   segment: string;
   /**
    * The offending value, as a detector found it. ACCEPTED AND DISCARDED: the engine neither stores
