@@ -248,6 +248,7 @@ this configuration looked for was found, which is not the same as no leak.
 | Export                        | Proves                                                                                                                                                      |
 | ----------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `roundTripProperty`           | `parse(serialize(x))` equals `x`, and serialization is idempotent.                                                                                          |
+| `faithfulSerializeProperty`   | `serialize(parse(raw))` is `raw`, over the wire text the parser accepts as written, quirks included.                                                        |
 | `idempotentNormalizeProperty` | `normalize(normalize(x))` equals `normalize(x)`.                                                                                                            |
 | `lenientNeverThrowsProperty`  | `parse` throws only on sanctioned fatals; every recovered warning has a registered code (plus position).                                                    |
 | `immutabilityProperty`        | a mutation attempt throws or returns a new instance. It never edits the original in place.                                                                  |
@@ -256,6 +257,11 @@ this configuration looked for was found, which is not the same as no leak.
 | `assertNoDiagnosticPhiLeak`   | a declared slot's input does not echo into a diagnostic `message`, a position object, a thrown value, `err.stack`, or a structural identifier on the model. |
 | `assertProperty`              | runs any fast-check property at the shared depth, and throws a failure that replays exactly.                                                                |
 | `resolvePropertyRun`          | the depth, seed and path a run will use, from a runner's options and the environment.                                                                       |
+
+**`roundTripProperty` does not show a serializer is faithful.** It starts from spec-valid values,
+which are already in the canonical form a normalizing serializer writes, so that serializer passes.
+`faithfulSerializeProperty` starts from the parser's own arbitrary of accepted, non-canonical text
+and fails at the first offset where what is written differs from what was read.
 
 **The two PHI runners answer different questions and neither substitutes for the other.**
 `assertNoSecretLeak` is about a wrapper resisting stringification. `assertNoDiagnosticPhiLeak` is
