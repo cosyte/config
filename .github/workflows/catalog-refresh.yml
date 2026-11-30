@@ -1,0 +1,144 @@
+name: Catalog refresh
+
+# REFRESH THE CATALOG FROM NPM, BY PULL REQUEST. `catalog-freshness.yml` turns red when a library
+# has released a line `packages/script-utils/catalog.json` does not carry. This workflow does the
+# fix that run asks for: it regenerates the catalog from every library's `latest` manifest on npm
+# (`node scripts/catalog.mjs write --npm`) and, only when the file changed, opens a pull request
+# with the new catalog and a patch changeset for @cosyte/script-utils, or updates the one it opened
+# before. It never merges anything.
+#
+# WHY A GITHUB APP TOKEN. A pull request opened or pushed with the workflow's own GITHUB_TOKEN runs
+# no workflows, so its required checks would never report. The token is minted for this run from
+# the App's ID and private key in the secrets COSYTE_CATALOG_APP_ID and COSYTE_CATALOG_APP_KEY, is
+# limited to this repository with contents:write and pull-requests:write, reaches only the steps
+# that push and open the pull request, and is revoked when the job ends.
+#
+# WITHOUT THE SECRETS THE RUN SKIPS. When either secret is unset, the first step says so in a
+# notice and every later step is skipped, so the run is green and does nothing.
+on:
+  schedule:
+    - cron: "47 7 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: catalog-refresh
+  cancel-in-progress: false
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    env:
+      BRANCH: chore/catalog-refresh
+      CHANGESET: .changeset/catalog-refresh-from-npm.md
+    steps:
+      - name: Skip when the App's secrets are not set
+        id: secrets
+        env:
+          APP_ID: ${{ secrets.COSYTE_CATALOG_APP_ID }}
+          APP_KEY: ${{ secrets.COSYTE_CATALOG_APP_KEY }}
+        run: |
+          if [ -n "$APP_ID" ] && [ -n "$APP_KEY" ]; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=Catalog refresh skipped::COSYTE_CATALOG_APP_ID or COSYTE_CATALOG_APP_KEY is not set, so no pull request can be opened. Nothing was read or written."
+            echo "ready=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - if: steps.secrets.outputs.ready == 'true'
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        with:
+          node-version: "22.14"
+
+      - name: Regenerate the catalog from every library's latest npm release
+        id: catalog
+        if: steps.secrets.outputs.ready == 'true'
+        run: |
+          node scripts/catalog.mjs write --npm
+          if git diff --quiet -- packages/script-utils/catalog.json; then
+            echo "::notice title=Catalog unchanged::The catalog already matches every library's latest npm release."
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Mint the App token
+        id: token
+        if: steps.catalog.outputs.changed == 'true'
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ secrets.COSYTE_CATALOG_APP_ID }}
+          private-key: ${{ secrets.COSYTE_CATALOG_APP_KEY }}
+          permission-contents: write
+          permission-pull-requests: write
+
+      - name: Open or update the pull request
+        if: steps.catalog.outputs.changed == 'true'
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          APP_SLUG: ${{ steps.token.outputs.app-slug }}
+        run: |
+          set -euo pipefail
+          title="chore(catalog): refresh the library catalog from npm"
+          cat > "$CHANGESET" <<'EOF'
+          ---
+          "@cosyte/script-utils": patch
+          ---
+
+          The library catalog (`catalog.json`) now matches each library's latest release on npm: its description, release line and engines range.
+          EOF
+
+          user_id="$(gh api "/users/${APP_SLUG}%5Bbot%5D" --jq .id)"
+          git config user.name "${APP_SLUG}[bot]"
+          git config user.email "${user_id}+${APP_SLUG}[bot]@users.noreply.github.com"
+          git switch -c "$BRANCH"
+          git add packages/script-utils/catalog.json "$CHANGESET"
+          git commit -m "$title"
+          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+
+          # The branch is this workflow's own, rebuilt from main on each run. It is pushed only when
+          # it would change, so an open pull request is not pushed again, and its checks not run
+          # again, while npm has nothing new.
+          if git fetch --depth=1 origin "$BRANCH" 2>/dev/null &&
+            git diff --quiet FETCH_HEAD HEAD -- packages/script-utils/catalog.json "$CHANGESET"; then
+            echo "The branch $BRANCH already carries this catalog."
+          else
+            git push --force origin "HEAD:refs/heads/$BRANCH"
+          fi
+
+          number="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open \
+            --json number --jq '.[0].number // empty')"
+          if [ -n "$number" ]; then
+            echo "::notice title=Pull request updated::#$number carries the refreshed catalog."
+            exit 0
+          fi
+          body="$(mktemp)"
+          cat > "$body" <<'EOF'
+          ## What
+
+          Regenerates `packages/script-utils/catalog.json` from each library's latest release on npm, with a patch changeset for `@cosyte/script-utils`.
+
+          ## Why
+
+          The catalog differed from what npm has released. The nightly catalog freshness check fails until it matches.
+
+          ## Proof
+
+          `node scripts/catalog.mjs write --npm` wrote this file in the scheduled catalog refresh run. The checks on this pull request grade it.
+
+          ## Choices
+
+          None. This pull request was opened by a workflow; review the diff before merging it.
+          EOF
+          gh pr create --repo "$GITHUB_REPOSITORY" --base main --head "$BRANCH" \
+            --title "$title" --body-file "$body"
