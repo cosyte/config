@@ -1915,10 +1915,12 @@ class PhiScan {
     // file's length however many hits it holds. A hit in the escape-decoded view below names no
     // line, because a decoded `\n` escape is a line break the file does not have.
     const rawMatches = this.commonShapeMatches(text, allow, target.path);
-    const lineOf = rawMatches.length > 0 ? lineLocator(text) : null;
+    /** @type {((offset: number) => number) | null} */
+    let lineOf = null;
     for (const m of rawMatches) {
-      const line = lineOf === null ? "" : ` line ${String(lineOf(m.index))}`;
-      hits.push({ path: locus, segment: `${m.segment}${line}`, reason: m.reason });
+      lineOf ??= lineLocator(text);
+      const segment = `${m.segment} line ${String(lineOf(m.index))}`;
+      hits.push({ path: locus, segment, reason: m.reason });
     }
     const rawDetected = this.runDetector(locus, text, buf, allow, hits, "");
     const rawFound = this.runPlugins(target.path, locus, text, buf, allow, hits, "");
@@ -2677,16 +2679,20 @@ function withRunBefore(content, index, matched) {
  */
 function lineLocator(text) {
   const starts = [0];
-  for (const m of text.matchAll(/\r\n|\r|\n/g)) starts.push(m.index + m[0].length);
+  const lineEnd = /\r\n|\r|\n/g;
+  while (lineEnd.exec(text) !== null) starts.push(lineEnd.lastIndex);
+  // How many line starts are at or before the offset, which is the offset's one-based line, since
+  // the first start is 0. The search keeps `starts[i] <= offset` for every `i < lo` and
+  // `starts[i] > offset` for every `i >= hi`.
   return (offset) => {
     let lo = 0;
-    let hi = starts.length - 1;
+    let hi = starts.length;
     while (lo < hi) {
-      const mid = (lo + hi + 1) >> 1;
-      if (starts[mid] <= offset) lo = mid;
-      else hi = mid - 1;
+      const mid = (lo + hi) >> 1;
+      if (starts[mid] <= offset) lo = mid + 1;
+      else hi = mid;
     }
-    return lo + 1;
+    return lo;
   };
 }
 

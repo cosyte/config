@@ -409,6 +409,23 @@ describe("AC-12: `all` mode considers every path the INDEX carries", () => {
     expect(run({ scanRoots: ["src"] }).err).toContain("HIT: docs/sample.txt (git index)\n");
   });
 
+  it("AC-12: a tracked file outside every root that cannot be read from disk refuses", () => {
+    // The disk copy is a target like any the walk lists, so a read that fails for any reason but
+    // the file being gone is a refusal, never a quiet fall back to the bytes git carries.
+    write("src/index.ts", "export const x = 1;\n");
+    write("docs/sample.txt", "nothing to see\n");
+    commitAll();
+    chmodSync(abs("docs/sample.txt"), 0o000);
+    try {
+      const r = run({ scanRoots: ["src"] });
+      expect(r.code, r.err).toBe(2);
+      expect(r.err).toContain("could not read docs/sample.txt");
+      expect(r.out).toBe("");
+    } finally {
+      chmodSync(abs("docs/sample.txt"), 0o644);
+    }
+  });
+
   it("AC-12: never follows a link at a tracked path outside every root, and reads the index there", () => {
     const outside = join(repo, "..", "phi-scan-gaps-outside-link-target.txt");
     writeFileSync(outside, `ssn ${SSN}\n`, "utf8");
