@@ -49,6 +49,7 @@
  */
 
 export {
+  assertAsyncProperty,
   assertProperty,
   DEFAULT_NUM_RUNS,
   PROPERTY_ENV,

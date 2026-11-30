@@ -11,6 +11,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   DEFAULT_NUM_RUNS,
   PROPERTY_ENV,
+  assertAsyncProperty,
   assertProperty,
   idempotentNormalizeProperty,
   immutabilityProperty,
@@ -230,6 +231,69 @@ describe("assertProperty", () => {
     };
     expect(values(7)).toEqual(values(7));
     expect(values(7)).not.toEqual(values(8));
+  });
+});
+
+describe("assertAsyncProperty", () => {
+  it("runs the resolved number of cases and resolves for an async property that holds", async () => {
+    let calls = 0;
+    const property = fc.asyncProperty(fc.integer(), async () => {
+      await Promise.resolve();
+      calls += 1;
+      return true;
+    });
+    await expect(assertAsyncProperty("holds", property, {}, {})).resolves.toBeUndefined();
+    expect(calls).toBe(100);
+    calls = 0;
+    await assertAsyncProperty("holds", property, { numRuns: 3 }, { COSYTE_PROPERTY_RUNS: "40" });
+    expect(calls).toBe(40);
+  });
+
+  it("rejects with the property, the seed and the path, and replays exactly from them", async () => {
+    const property = fc.asyncProperty(fc.integer({ min: 0, max: 1000 }), async (n) => {
+      await Promise.resolve();
+      if (n > 500) throw new Error(`too big: ${n}`);
+    });
+    const error = await assertAsyncProperty("small numbers", property, { seed: 42 }, {}).then(
+      () => new Error("resolved"),
+      (rejected: unknown) => rejected as Error,
+    );
+    expect(error.message).toMatch(
+      /^small numbers: property failed after \d+ case\(s\), shrunk \d+ time\(s\)\.\n/,
+    );
+    expect(error.message).toContain("Counterexample: [501]");
+    expect(error.cause).toEqual(new Error("too big: 501"));
+    const replay =
+      /^Replay exactly: COSYTE_PROPERTY_SEED=(-?\d+) COSYTE_PROPERTY_PATH=(\d+(?::\d+)*)$/m.exec(
+        error.message,
+      );
+    const seen: number[] = [];
+    const watched = fc.asyncProperty(fc.integer({ min: 0, max: 1000 }), async (n) => {
+      await Promise.resolve();
+      seen.push(n);
+      if (n > 500) throw new Error(`too big: ${n}`);
+    });
+    await expect(
+      assertAsyncProperty(
+        "small numbers",
+        watched,
+        {},
+        { COSYTE_PROPERTY_SEED: replay?.[1] ?? "", COSYTE_PROPERTY_PATH: replay?.[2] ?? "" },
+      ),
+    ).rejects.toThrow(/Counterexample: \[501\]/);
+    expect(seen).toEqual([501]);
+  });
+
+  it("refuses a malformed depth before running anything", async () => {
+    let calls = 0;
+    const property = fc.asyncProperty(fc.integer(), async () => {
+      await Promise.resolve();
+      calls += 1;
+    });
+    await expect(
+      assertAsyncProperty("holds", property, {}, { COSYTE_PROPERTY_RUNS: "lots" }),
+    ).rejects.toThrow(RangeError);
+    expect(calls).toBe(0);
   });
 });
 

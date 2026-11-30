@@ -16,7 +16,7 @@
  * @packageDocumentation
  */
 
-import type { IProperty, Parameters as FcParameters, RunDetails } from "fast-check";
+import type { IAsyncProperty, IProperty, Parameters as FcParameters, RunDetails } from "fast-check";
 import fc from "fast-check";
 
 /** Cases per property when neither the runner's options nor the environment set a depth. */
@@ -173,14 +173,56 @@ export function assertProperty<Ts>(
   options: PropertyRunOptions,
   env: Readonly<Record<string, string | undefined>> = process.env,
 ): void {
+  const details = fc.check(property, checkParameters<Ts>(options, env));
+  if (!details.failed) return;
+  throw new Error(propertyFailureMessage(name, details), { cause: details.errorInstance });
+}
+
+/**
+ * The fast-check parameters a run uses: the resolved depth, seed and path, a replay stopped at the
+ * case its path names (already shrunk), and the failing check's error in the report.
+ *
+ * @internal
+ */
+function checkParameters<Ts>(
+  options: PropertyRunOptions,
+  env: Readonly<Record<string, string | undefined>>,
+): FcParameters<Ts> {
   const run = resolvePropertyRun(options, env);
-  // A replay stops at the case its path names: that case is already shrunk.
-  const parameters: FcParameters<Ts> = {
-    ...run,
-    endOnFailure: run.path !== undefined,
-    includeErrorInReport: true,
-  };
-  const details = fc.check(property, parameters);
+  return { ...run, endOnFailure: run.path !== undefined, includeErrorInReport: true };
+}
+
+/**
+ * {@link assertProperty} for an async property (`fc.asyncProperty`): the same depth, seed and path,
+ * the same environment, and the same replayable failure, delivered as a rejection.
+ *
+ * @param name The property's name, which leads the failure message.
+ * @param property The fast-check async property.
+ * @param options Depth, seed and path; the environment wins over them.
+ * @param env The environment; defaults to `process.env`.
+ * @returns A promise that resolves once every case has passed.
+ * @throws {Error} Rejects when the property fails, with the seed and path in the message and
+ *   fast-check's error as `cause`.
+ * @throws {RangeError} Rejects before any case runs when a run option or variable is malformed.
+ * @example
+ * ```ts
+ * import fc from "fast-check";
+ * import { assertAsyncProperty } from "@cosyte/test-utils";
+ *
+ * await assertAsyncProperty(
+ *   "a delivered message is acknowledged",
+ *   fc.asyncProperty(fc.string(), async (text) => (await Promise.resolve(text)) === text),
+ *   {},
+ * );
+ * ```
+ */
+export async function assertAsyncProperty<Ts>(
+  name: string,
+  property: IAsyncProperty<Ts>,
+  options: PropertyRunOptions,
+  env: Readonly<Record<string, string | undefined>> = process.env,
+): Promise<void> {
+  const details = await fc.check(property, checkParameters<Ts>(options, env));
   if (!details.failed) return;
   throw new Error(propertyFailureMessage(name, details), { cause: details.errorInstance });
 }

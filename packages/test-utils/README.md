@@ -256,6 +256,7 @@ this configuration looked for was found, which is not the same as no leak.
 | `assertNoSecretLeak`          | a `Secret<T>`-style wrapper never leaks through `JSON.stringify` / `String()` / `` `${}` `` / `util.inspect`.                                               |
 | `assertNoDiagnosticPhiLeak`   | a declared slot's input does not echo into a diagnostic `message`, a position object, a thrown value, `err.stack`, or a structural identifier on the model. |
 | `assertProperty`              | runs any fast-check property at the shared depth, and throws a failure that replays exactly.                                                                |
+| `assertAsyncProperty`         | the same for an async property (`fc.asyncProperty`), and rejects with that failure.                                                                         |
 | `resolvePropertyRun`          | the depth, seed and path a run will use, from a runner's options and the environment.                                                                       |
 
 **`roundTripProperty` does not show a serializer is faithful.** It starts from spec-valid values,
