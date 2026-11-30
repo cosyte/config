@@ -20,7 +20,7 @@ import { join } from "node:path";
 
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
-import { exemptsMarkdown, isFictionalPhone, runPhiScan } from "../phi-scan.js";
+import { emailMatches, exemptsMarkdown, isFictionalPhone, runPhiScan } from "../phi-scan.js";
 
 const CODES = { clean: 0, hits: 1, refuse: 2 } as const;
 
@@ -919,7 +919,13 @@ describe("the email floor finds exactly the addresses it found before", () => {
   /** A generated corpus of adjacent, prefixed and suffixed addresses, one case per line. */
   function corpus(): string[] {
     const locals = ["desk", "a.b", "x_y", "q-r", "z+tag", "p%q"];
-    const domains = ["example.com", "clinic.invalid", "notarealclinic.org"];
+    const domains = [
+      "example.com",
+      "clinic.invalid",
+      "notarealclinic.org",
+      "notarealclinic.io",
+      "clinic.us",
+    ];
     const glue = ["", "+", "%", "-", ".", "_", " ", ",", ":", "(", "<"];
     const lines: string[] = [];
     for (const l of locals) {
@@ -958,6 +964,35 @@ describe("the email floor finds exactly the addresses it found before", () => {
       const path = `test/fixtures/e${String(i).padStart(4, "0")}.txt`;
       expect(counts.get(path) ?? 0, `${path}: ${line}`).toBe(expected);
     });
+  });
+
+  it("finds each address main's pattern finds, at the same offset and with the same text", () => {
+    // The corpus, then strings drawn from small alphabets of the characters an address is made of,
+    // from a fixed seed so a failure can be run again.
+    let seed = 7;
+    const next = (n: number): number => {
+      seed = (seed * 1_103_515_245 + 12_345) % 2_147_483_648;
+      return seed % n;
+    };
+    const drawn: string[] = [];
+    for (const alphabet of ["ab1.-@_ +%", "ab.@-", "a.@%_\n", "ab@.@.", "xy9%+.-@"]) {
+      for (let n = 0; n < 4_000; n += 1) {
+        let text = "";
+        const length = 1 + next(40);
+        for (let i = 0; i < length; i += 1) text += alphabet[next(alphabet.length)] ?? "";
+        drawn.push(text);
+      }
+    }
+    let compared = 0;
+    for (const text of [...corpus(), corpus().join("\n"), ...drawn]) {
+      const want = [...text.matchAll(MAIN_EMAIL)].map((m) => [m.index, m[0], m[1]]);
+      compared += want.length;
+      expect(
+        [...emailMatches(text)].map((m) => [m.index, m[0], m[1]]),
+        text,
+      ).toEqual(want);
+    }
+    expect(compared).toBeGreaterThan(1_000);
   });
 
   it("reads long runs of digits joined by dashes or dots in linear time, and finds the same addresses", () => {

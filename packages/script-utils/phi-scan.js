@@ -2787,10 +2787,12 @@ function settleQuietly(result) {
  * pattern is tried there once, anchored. The runs before two `@` signs never overlap, so each
  * character is read a fixed number of times.
  *
+ * Exported so a test can compare its matches, index and text, with `matchAll`'s.
+ *
  * @param {string} content
  * @returns {Generator<RegExpExecArray>}
  */
-function* emailMatches(content) {
+export function* emailMatches(content) {
   const email = /\b[A-Za-z0-9._%+-]+@([A-Za-z0-9.-]+\.[A-Za-z]{2,})\b/y;
   let from = 0;
   // The first search starts at offset 1: an `@` at offset 0 has no local part before it.
