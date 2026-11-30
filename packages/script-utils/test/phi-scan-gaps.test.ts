@@ -607,21 +607,36 @@ describe("AC-16: `--staged` refusals key on `isStagedReadable`, and an unmerged 
   /** A staged scope like the first consumer's: `src/**.ts` and the fixture tree, nothing else. */
   const stagedScope = (p: string): boolean => p.endsWith(".ts") || p.startsWith("test/fixtures/");
 
-  it("AC-16: a staged path the caller's own scope declines is not refused on the ROOT half", () => {
+  it("AC-16: a staged REGULAR file the caller's own scope declines is not read, a staged link is refused either way", () => {
     const outside = join(repo, "..", "phi-scan-gaps-staged-target.txt");
     writeFileSync(outside, `ssn ${SSN}\n`, "utf8");
     try {
       write("src/index.ts", "export const x = 1;\n");
       commitAll();
+      // What a commit is blocked on for a regular file is the caller's scope alone.
+      write("src/notes.txt", `ssn ${SSN}\n`);
+      git(["add", "-A"]);
+      const regular = run({
+        argv: ["--staged"],
+        scanRoots: ["src"],
+        isStagedReadable: stagedScope,
+      });
+      expect(regular.code, regular.err).toBe(0);
+      git(["rm", "-q", "--cached", "--", "src/notes.txt"]);
+      rmSync(abs("src/notes.txt"));
+
+      // A link's name is no evidence about what is on the other side of it, so the scope does not
+      // decide whether a staged link is refused.
       symlinkSync(outside, abs("src/notes.txt"));
       git(["add", "-A"]);
       expect(git(["diff", "--cached", "--raw", "--no-renames"]).out).toContain("120000");
 
       const r = run({ argv: ["--staged"], scanRoots: ["src"], isStagedReadable: stagedScope });
-      expect(r.code, r.err).toBe(0);
+      expect(r.code, r.err).toBe(2);
+      expect(r.err).toContain("src/notes.txt (a symbolic link)");
+      expect(r.err).not.toContain(SSN);
 
-      // THE DISCRIMINATION: the same entry under a name the scope DOES admit is refused, so this is
-      // the rule rather than a route that stopped refusing.
+      // ...and under a name the scope DOES admit it is refused the same way.
       rmSync(abs("src/notes.txt"));
       git(["rm", "-q", "--cached", "--", "src/notes.txt"]);
       symlinkSync(outside, abs("src/notes.ts"));
@@ -811,42 +826,44 @@ describe("AC-20: a missing or malformed required axis throws, naming the axis", 
 // ===========================================================================================
 
 describe("AC-8: every narrowing is recorded, and measured beside the route that still refuses", () => {
-  it("AC-8, AC-16: the staged route stops refusing what the caller's scope declines, and `all` mode does not", () => {
-    // NARROWING N1 in ADR 0003. The pre-commit route no longer refuses a staged non-regular entry
-    // that `isStagedReadable` declines. Both halves are measured in one case, because the
-    // compensating control is the whole reason the narrowing is acceptable.
+  it("AC-8: the staged route refuses a non-regular entry the caller's scope declines, as `all` mode does", () => {
+    // N1 in ADR 0003 used to let the pre-commit route pass a staged non-regular entry that
+    // `isStagedReadable` declines, with `all` mode as the compensating control. That half of N1
+    // is withdrawn: the commit gate now refuses what the sweep refuses, under a scan root, outside
+    // every root, and under a Markdown name the shared exemption declines.
     const outside = join(repo, "..", "phi-scan-gaps-narrowing-target.txt");
     writeFileSync(outside, `ssn ${SSN}\n`, "utf8");
     try {
       write("src/index.ts", "export const x = 1;\n");
       commitAll();
       symlinkSync(outside, abs("src/notes.txt"));
+      symlinkSync(outside, abs("notes.md"));
       git(["add", "-A"]);
 
       const narrowScope = (p: string): boolean => p.endsWith(".ts");
 
-      // THE NARROWING: the commit is not blocked by this route any more.
-      const staged = run({
-        argv: ["--staged"],
-        scanRoots: ["src"],
-        isStagedReadable: narrowScope,
-      });
-      expect(staged.code, staged.err).toBe(0);
+      for (const isStagedReadable of [narrowScope, exemptsMarkdown]) {
+        const staged = run({ argv: ["--staged"], scanRoots: ["src"], isStagedReadable });
+        expect(staged.code, staged.err).toBe(2);
+        expect(staged.err).toContain("src/notes.txt (a symbolic link)");
+        expect(staged.err).toContain("notes.md (a symbolic link)");
+        expect(staged.err).not.toContain(SSN);
+      }
 
-      // THE COMPENSATING CONTROL, ROUTE 1: the walk refuses the entry under a scan root.
+      // The sweep refuses both too: the walk under a scan root, the index wherever it sits.
       const walk = run({ scanRoots: ["src"], isStagedReadable: narrowScope });
       expect(walk.code, walk.err).toBe(2);
       expect(walk.err).toContain("src/notes.txt");
       expect(walk.err).toContain("a symbolic link");
 
-      // THE COMPENSATING CONTROL, ROUTE 2: with the entry gone from disk, only the INDEX can see
-      // it, and it refuses the tracked mode-120000 record wherever it sits.
-      rmSync(abs("src/notes.txt"));
-      const index = run({ scanRoots: ["src"], isStagedReadable: narrowScope });
-      expect(index.code, index.err).toBe(2);
-      expect(index.err).toContain("src/notes.txt");
-      expect(index.err).toContain("index entry is not a regular blob");
-      expect(index.err).not.toContain(SSN);
+      // An excluded path is the one entry neither route refuses: no route reads it at all.
+      const excluded = run({
+        argv: ["--staged"],
+        scanRoots: ["src"],
+        isStagedReadable: narrowScope,
+        excludedPaths: new Set(["src/notes.txt", "notes.md"]),
+      });
+      expect(excluded.code, excluded.err).toBe(0);
     } finally {
       rmSync(outside, { force: true });
     }

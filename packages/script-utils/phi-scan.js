@@ -1522,21 +1522,17 @@ class PhiScan {
       i += 2;
     }
 
-    // THIS ROUTE'S REFUSALS KEY ON `isStagedReadable`, WHICH IS THE CALLER'S OWN SCOPE FOR IT
-    // (AC-16). They used to key on the ROOT half instead, and for a caller whose staged scope is
-    // narrower than its roots that REFUSED a commit the repo's own gate had always let through:
-    // measured on the first consumer, a staged `src/notes.txt` symbolic link is outside a
-    // `src/**.ts` staged scope and was refused at the refuse code where the repo's own scanner
-    // exited 0. What a commit is blocked on is a hook decision each repo takes for itself, and
-    // widening it from inside a shared engine takes that decision away.
+    // WHAT THIS ROUTE READS AND ITS UNMERGED REFUSAL KEY ON `isStagedReadable`, WHICH IS THE
+    // CALLER'S OWN SCOPE FOR IT (AC-16). They used to key on the ROOT half instead, and for a caller
+    // whose staged scope is narrower than its roots that REFUSED a commit the repo's own gate had
+    // always let through. What a commit is blocked on is a hook decision each repo takes for
+    // itself, and widening it from inside a shared engine takes that decision away.
     //
-    // 🛑 THIS NARROWS WHAT THIS ROUTE REFUSES, AND THE COMPENSATING CONTROL IS NAMED RATHER THAN
-    // ASSUMED. A staged non-regular entry the caller's staged scope declines is no longer refused
-    // HERE. It is still refused by `all` mode twice over: the walk classifies it with
-    // `Dirent.isSymbolicLink()` when it sits under a scan root, and the index route refuses the
-    // tracked mode-120000 record wherever it sits, now that that route is not narrowed to the roots
-    // either. So the sweep a repository runs in CI still refuses it; the pre-commit hook no longer
-    // does. See `documentation/decisions/0003-the-phi-scan-engine-gap-settlements.md`.
+    // THE NON-REGULAR REFUSAL DOES NOT, AND THAT IS A LATER CORRECTION. It keyed on this predicate
+    // too, so a staged non-regular entry the predicate declined passed the commit gate while `all`
+    // mode refused it, and the measured case was a staged link named `notes.md` under the shared
+    // Markdown exemption. It is refused below wherever it sits, as the index route refuses it. See
+    // N1 in `documentation/decisions/0003-the-phi-scan-engine-gap-settlements.md`.
     //
     // AN UNMERGED PATH IS NOT ONE OF THESE. Its destination mode is `000000`, which the mode rule
     // would otherwise describe as "a git mode-000000 entry" beside a sentence about content git
@@ -1588,11 +1584,22 @@ class PhiScan {
       { one: "staged path is unmerged", many: "staged paths are unmerged" },
     );
 
+    // A STAGED NON-REGULAR ENTRY IS REFUSED WHEREVER IT SITS, AND THAT UNDOES PART OF N1 ON
+    // PURPOSE. This refusal used to key on `isStagedReadable` like the two above, so a staged link
+    // whose NAME that predicate declines (`notes.md` under a Markdown exemption, or any path
+    // outside a narrow staged scope) passed the commit gate while `all` mode, which CI runs,
+    // refused the same tracked mode-120000 record. A link's name is no evidence about what is on
+    // the other side of it, and a read filter is a judgement about bytes this route never reads
+    // for such an entry. So the rule here is the index route's own: every staged entry that is not
+    // a regular blob and not an excluded path. What a commit is blocked on for a REGULAR file is
+    // still `isStagedReadable`'s decision alone.
     this.refuseUnscannable(
       staged
         .filter(
           (s) =>
-            stagedReadable(s) && !unmerged.includes(s) && !this.cfg.regularBlobModes.has(s.mode),
+            !this.cfg.excludedPaths.has(s.path) &&
+            !unmerged.includes(s) &&
+            !this.cfg.regularBlobModes.has(s.mode),
         )
         .map((s) => ({ path: s.path, kind: gitModeKind(s.mode) })),
       "The index holds no file content for such an entry, so scanning it would prove nothing about " +

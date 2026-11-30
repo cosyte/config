@@ -308,15 +308,13 @@ export interface PhiScanConfig {
    * as if it were content and reported clean at exit 0. A staged path this admits and no scan root
    * covers is now REFUSED, naming the path.
    *
-   * 🛑 THIS PREDICATE ALSO DECIDES WHAT THE `--staged` ROUTE REFUSES, which is a change. Its
-   * non-regular and unmerged refusals used to key on the ROOT half of scope, so a caller whose
-   * staged scope is narrower than its roots had commits blocked that its own gate had always let
-   * through. What a commit is blocked on is this key's job. THE COST: a staged non-regular entry
-   * this predicate declines is no longer refused HERE. `all` mode still refuses it twice over (the
-   * walk classifies it under a scan root, and the index route refuses the tracked record wherever it
-   * sits), so a repository's own sweep still does. Recorded as N1 in
-   * `documentation/decisions/0003-the-phi-scan-engine-gap-settlements.md`; widen this predicate if
-   * you want the wider refusal.
+   * THIS PREDICATE ALSO DECIDES WHICH UNMERGED PATHS THE `--staged` ROUTE REFUSES, and those
+   * refusals used to key on the ROOT half of scope, which blocked commits a caller's own gate had
+   * always let through. It does NOT decide whether a staged NON-REGULAR entry (a symbolic link, a
+   * gitlink) is refused: every such entry that is not in `excludedPaths` is refused wherever it
+   * sits, as `all` mode's index route refuses it, because a link's name is no evidence about what
+   * is on the other side of it. Recorded as N1 in
+   * `documentation/decisions/0003-the-phi-scan-engine-gap-settlements.md`.
    */
   isStagedReadable: (relPath: string) => boolean;
 

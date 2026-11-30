@@ -189,16 +189,12 @@ const EXCLUDED_PATHS: ReadonlySet<string> = new Set<string>([
  * commit flow to change, because the repo is being created, so the two routes
  * are given one boundary from the start.
  *
- * 🛑 THIS KEY DECIDES WHAT THE `--staged` ROUTE REFUSES, NOT ONLY WHAT IT READS.
- * The engine's staged non-regular and unmerged refusals key on THIS predicate,
- * because what a commit is blocked on is a hook decision each repo takes for
- * itself. So a staged symbolic link whose name this filter drops is NOT refused
- * on the pre-commit route, and IS refused by `all` mode twice over: the walk
- * classifies it under a scan root, and the index route refuses the tracked
- * mode-120000 record wherever it sits. Widen this filter if you want the
- * pre-commit route to refuse it too. The `all`-mode refusals still key on the
- * ROOT half of scope and on the index, never on a read filter: a link's name is
- * no evidence about what is on the other side of it.
+ * IT DOES NOT DECIDE WHETHER A STAGED LINK IS REFUSED. The engine refuses every
+ * staged entry that is not a regular blob (a symbolic link, a gitlink) wherever
+ * it sits, unless `EXCLUDED_PATHS` names it, exactly as `all` mode's index
+ * route does: a link's name is no evidence about what is on the other side of
+ * it. This key decides which REGULAR files a commit is blocked on, and which
+ * unmerged paths the route refuses.
  */
 function isStagedReadable(relPath: string): boolean {
   return exemptsMarkdown(relPath);

@@ -138,18 +138,20 @@ and a staged `src/notes.txt` symbolic link was refused at the refuse code where 
 scanner exits 0. What a commit is blocked on is a hook decision each repository takes for itself, and
 widening it from inside a shared engine takes that decision away.
 
-**What is given up:** a staged non-regular entry that the caller's own staged scope declines is no
-longer refused by the pre-commit route. A symbolic link's blob is its TARGET PATH, and a target path
-can itself carry PHI, so this is not nothing.
+**What is given up:** nothing for a non-regular entry any more; see the amendment below. For an
+unmerged path, a staged one the caller's scope declines is not refused by the pre-commit route;
+`git commit` itself refuses to record a tree while any path is unmerged, and `all` mode refuses an
+unmerged index entry wherever it sits.
 
-**What still refuses it:** `all` mode, twice over. The walk classifies the entry with
-`Dirent.isSymbolicLink()` when it sits under a scan root, and the index route refuses the tracked
-mode-120000 record wherever it sits, now that that route is not narrowed to the roots either. A
-repository's own sweep, which is what CI runs, still refuses it. The residual is the window between
-the commit and that sweep.
-
-**What would reverse it:** a caller that wants the wider refusal widens `isStagedReadable`, which is
-the axis that decides it, in its own repository, deliberately.
+**Amended 2026-11-29: the non-regular half is withdrawn.** As first settled, a staged non-regular
+entry that the caller's own staged scope declined was not refused by the pre-commit route, with
+`all` mode as the compensating control. That was measured passing a staged symbolic link named
+`notes.md` under the shared Markdown exemption, at exit 0, while the sweep refused the same entry. A
+link's name is no evidence about what is on the other side of it, and a read filter is a judgement
+about bytes the staged route never reads for such an entry. So the staged route now refuses every
+staged entry that is not a regular blob and not an excluded path, wherever it sits, which is the
+index route's own rule. A commit carrying a link is blocked where CI would refuse it, rather than
+after. What a commit is blocked on for a REGULAR file is still `isStagedReadable`'s decision alone.
 
 ### N2. A root that is now a regular file is scanned rather than refused (AC-10)
 

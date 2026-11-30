@@ -391,11 +391,10 @@ describe("controls: the suite is exercising the emitted scanner, and it can stil
     expect(engine).toBe(shipped);
     for (const line of [
       "isUnderScanRoot(relPath) {",
-      // THE `--staged` ROUTE KEYS ON THE CALLER'S OWN SCOPE. It used to key on the root half, which
-      // refused commits a caller's own gate admitted; the narrowing that cost is recorded in
-      // `documentation/decisions/0003-the-phi-scan-engine-gap-settlements.md` and measured in the
-      // case that names AC-8 below.
-      "stagedReadable(s) && !unmerged.includes(s) &&",
+      // THE `--staged` ROUTE REFUSES A NON-REGULAR ENTRY WHEREVER IT SITS, as the index route does.
+      // It used to key on the caller's read filter, so a staged link that filter declined passed
+      // the commit gate while `all` mode refused it; measured in the case that names AC-8 below.
+      "!this.cfg.excludedPaths.has(s.path) && !unmerged.includes(s) && !this.cfg.regularBlobModes.has(s.mode)",
       // The index route is NOT narrowed by `scanRoots`: a root list is the walk's scope, and the
       // index answers what the repository carries.
       ".filter(([p, e]) => this.cfg.regularBlobModes.has(e.mode) && this.cfg.isWalkReadable(p))",
@@ -555,20 +554,14 @@ describe("--staged refuses a non-regular entry inside the caller's own staged sc
     expect(r.out).not.toContain(TARGET_TOKEN);
   });
 
-  it("AC-8, AC-16: the --staged route keys on the CALLER'S staged scope, and `all` mode still refuses", () => {
-    // THE NARROWING THIS ITEM MAKES, AND ITS COMPENSATING CONTROL, IN ONE CASE. The staged route's
-    // non-regular refusal used to key on the ROOT half of scope, so it refused a staged
-    // mode-120000 entry that the caller's OWN `isStagedReadable` declines. That decides what a
-    // COMMIT is blocked on, which is a hook decision each repo takes for itself: the first
-    // consumer's `src/**.ts` staged scope exits 0 over a staged `src/notes.txt` link and the
-    // engine refused it at 2. It now keys on `isStagedReadable`, so this template's own `.md`
-    // exemption drops `src/notes.md` here too. Recorded as a narrowing in
+  it("AC-8: the --staged route refuses a non-regular entry its read filter declines, as `all` mode does", () => {
+    // THE STAGED ROUTE AND THE SWEEP AGREE ABOUT A LINK, AND THEY USED TO DISAGREE. The staged
+    // route's non-regular refusal keyed on the caller's `isStagedReadable`, so this template's own
+    // `.md` exemption dropped a staged `src/notes.md` link: the pre-commit hook passed it at exit 0
+    // while `all` mode, which CI runs, refused the same entry. A link's name is no evidence about
+    // what is on the other side of it, so the staged route now refuses it wherever it sits, as the
+    // index route does. Recorded under N1 in
     // `documentation/decisions/0003-the-phi-scan-engine-gap-settlements.md`.
-    //
-    // WHAT STILL REFUSES IT IS THE HALF THAT MATTERS FOR A CORPUS: `all` mode, twice over. The walk
-    // classifies the entry with `Dirent.isSymbolicLink()` (its name is no evidence about what is on
-    // the other side of it), and the INDEX route refuses the tracked mode-120000 record wherever it
-    // sits. So a repository's sweep refuses it; the pre-commit hook no longer does.
     resetToBaseline();
     symlinkSync(payload, join(scaffold, "src", "notes.md"));
     git(["add", "src/notes.md"]);
@@ -581,29 +574,24 @@ describe("--staged refuses a non-regular entry inside the caller's own staged sc
     expect(swept.out).not.toContain(TARGET_TOKEN);
 
     const staged = scan("scripts/phi-scan.ts", ["--staged"]);
-    expect(staged.code, staged.out).toBe(0);
+    expect(staged.code, staged.out).toBe(2);
+    expect(staged.out).toContain("src/notes.md (a symbolic link)");
+    expect(staged.out).not.toContain(TARGET_TOKEN);
 
-    // THE DISCRIMINATION, so this is the rule and not an accident: the same entry under a name the
-    // caller's staged scope DOES admit is refused on the staged route, with its own noun.
-    resetToBaseline();
-    symlinkSync(payload, join(scaffold, "src", "notes.ts"));
-    git(["add", "src/notes.ts"]);
-    const admitted = scan("scripts/phi-scan.ts", ["--staged"]);
-    expect(admitted.code, admitted.out).toBe(2);
-    expect(admitted.out).toContain("src/notes.ts");
-    expect(admitted.out).toContain("entry is not a regular file");
-
-    // ...and the OLD keying, rebuilt, so the change is measured rather than asserted: keyed on the
-    // root half, the `.md`-named link is refused on the staged route too.
-    resetToBaseline();
-    symlinkSync(payload, join(scaffold, "src", "notes.md"));
-    git(["add", "src/notes.md"]);
-    const rootHalf = weakened(
-      "root-half-staged-predicate.ts",
-      "stagedReadable(s) && !unmerged.includes(s) &&",
-      "this.isUnderScanRoot(s.path) && !unmerged.includes(s) &&",
+    // THE DEFECT, REPRODUCED: keyed on the read filter again, the same staged link passes.
+    const readFilterKeyed = weakened(
+      "read-filter-staged-predicate.ts",
+      "            !this.cfg.excludedPaths.has(s.path) &&\n            !unmerged.includes(s) &&",
+      "            stagedReadable(s) &&\n            !unmerged.includes(s) &&",
     );
-    expect(scan(rootHalf, ["--staged"]).code).toBe(2);
+    expect(scan(readFilterKeyed, ["--staged"]).code).toBe(0);
+
+    // A staged REGULAR file is still read or not on the caller's own decision: a Markdown file
+    // the filter declines is not read on this route, so the refusal above is about the link.
+    resetToBaseline();
+    writeFileSync(join(scaffold, "src", "notes.md"), "ssn 123-45-6789\n", "utf8");
+    git(["add", "src/notes.md"]);
+    expect(scan("scripts/phi-scan.ts", ["--staged"]).code).toBe(0);
   });
 
   it("--no-renames is load-bearing: a plain `git mv` of a link into the corpus is refused", () => {
