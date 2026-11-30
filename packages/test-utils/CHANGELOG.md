@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.8
+
+### Patch Changes
+
+- 02fb226: New `assertAsyncProperty(name, property, options)` runs an async property (`fc.asyncProperty`) at the shared depth, seed and path, and rejects with the same replayable failure `assertProperty` throws.
+
+  A package whose properties await (a transport, a pipeline) had to call `fc.assert` itself and lost `COSYTE_PROPERTY_RUNS`, `COSYTE_PROPERTY_SEED` and `COSYTE_PROPERTY_PATH`.
+
+- 02fb226: New runner `faithfulSerializeProperty({ arbitrary, parse, serialize })` checks that `serialize(parse(raw))` is `raw` over wire text the parser accepts as written, quirks included, and `firstDifference(a, b)` gives the first offset where two strings differ.
+
+  `roundTripProperty` starts from generated spec-valid values, which are already canonical, so a serializer that rewrites what it read into canonical form passes it. The new runner starts from the parser's own arbitrary of accepted, non-canonical text, and a failure names the first offset that differs and the two lengths, never the text.
+
+- 02fb226: Every property runner now takes a time budget, `seconds` in its options or `COSYTE_PROPERTY_SECONDS` in the environment (which wins), and runs cases until the budget is spent instead of stopping at `numRuns`.
+
+  A fuzz target that should explore for a set time at night had to call `fc.assert` with its own parameters and lost the shared seed, path and replay line. A failure under a budget still ends the run at the first counterexample with its replay line, and a malformed budget (a variable that is not a whole number of seconds over 0, or an option that is not a number over 0) is refused rather than ignored.
+
 ## 0.1.7
 
 ### Patch Changes

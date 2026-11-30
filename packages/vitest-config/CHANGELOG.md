@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.1.9
+
+### Patch Changes
+
+- 02fb226: The package's `package.json` now declares `"engines": { "node": ">=22.14" }`, the Node floor its README already stated, where it declared none.
+- 02fb226: `cosyteVitest()` is now declared to return `ViteUserConfig` from `vitest/config`, where it named `UserConfig`, which Vitest 4.1 and 5 no longer export from that entry point.
+
+  With `skipLibCheck`, the missing name made the return type an error type that behaves as `any`, so a misspelled key in a config built from it passed the type check. It now type-checks as Vitest's config.
+
+- Updated dependencies [e8a0df9]
+- Updated dependencies [e8a0df9]
+- Updated dependencies [e8a0df9]
+- Updated dependencies [e8a0df9]
+- Updated dependencies [e8a0df9]
+- Updated dependencies [b841ca4]
+- Updated dependencies [b841ca4]
+- Updated dependencies [b841ca4]
+- Updated dependencies [b841ca4]
+- Updated dependencies [b841ca4]
+- Updated dependencies [b841ca4]
+- Updated dependencies [e8a0df9]
+  - @cosyte/script-utils@0.1.19
+
 ## 0.1.8
 
 ### Patch Changes

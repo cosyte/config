@@ -1,5 +1,21 @@
 # Changelog
 
+## 0.1.11
+
+### Patch Changes
+
+- 02fb226: `cosyte-docs-reference` now runs in a repository that overrides minimatch to 11, where it used to fail with "mini.matchOne is not a function" on any package whose source has a subfolder.
+
+  TypeDoc 0.28 walks the folders under each entry point with `Minimatch#matchOne`, which minimatch 11 made private. Before TypeDoc runs, the generator gives the minimatch copy TypeDoc imports that method back when it lacks one, answering TypeDoc's question as minimatch 10 does. A repository may drop a `typedoc>minimatch` override it kept only for this.
+
+- 02fb226: `cosyte-docs-reference` now writes the type a `@throws` tag names into the page, as code ahead of the tag's text (`` `RangeError` When the input is empty. ``), where it used to drop `{RangeError}` and print only the text.
+
+  What a caller must change: a package whose comments use `@throws {Type}` runs `cosyte-docs-reference` once and commits the regenerated pages, or `cosyte-docs-reference --check` reports them as differing from the source.
+
+- 02fb226: `cosyte-process sync-version` now takes the file that declares `VERSION` as an optional argument, relative to the package root (`cosyte-process sync-version src/core/version.ts`), and `syncVersion(cwd, sourceFile)` takes it as a second parameter; both default to `src/index.ts` as before.
+
+  A package whose constant lives outside `src/index.ts` had to keep its own version script. A file named absolute, or reaching outside the package through `..`, is refused before anything is read, and an option is still refused.
+
 ## 0.1.10
 
 ### Patch Changes
