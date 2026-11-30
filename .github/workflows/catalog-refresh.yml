@@ -29,6 +29,9 @@ concurrency:
 
 jobs:
   refresh:
+    # Only from main: a run dispatched on another branch would carry that branch's commits into the
+    # pull request. The checkout below names main as well.
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -53,6 +56,7 @@ jobs:
       - if: steps.secrets.outputs.ready == 'true'
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
+          ref: main
           persist-credentials: false
 
       - if: steps.secrets.outputs.ready == 'true'
@@ -104,16 +108,22 @@ jobs:
           git switch -c "$BRANCH"
           git add packages/script-utils/catalog.json "$CHANGESET"
           git commit -m "$title"
-          git remote set-url origin "https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          # The token reaches git as a header on each command that talks to GitHub, never in the
+          # remote's URL or in a file. Its encoded form is masked in the log as the token is.
+          auth="$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)"
+          echo "::add-mask::$auth"
+          remote() {
+            git -c "http.https://github.com/.extraheader=AUTHORIZATION: basic $auth" "$@"
+          }
 
           # The branch is this workflow's own, rebuilt from main on each run. It is pushed only when
           # it would change, so an open pull request is not pushed again, and its checks not run
           # again, while npm has nothing new.
-          if git fetch --depth=1 origin "$BRANCH" 2>/dev/null &&
+          if remote fetch --depth=1 origin "$BRANCH" 2>/dev/null &&
             git diff --quiet FETCH_HEAD HEAD -- packages/script-utils/catalog.json "$CHANGESET"; then
             echo "The branch $BRANCH already carries this catalog."
           else
-            git push --force origin "HEAD:refs/heads/$BRANCH"
+            remote push --force origin "HEAD:refs/heads/$BRANCH"
           fi
 
           number="$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --state open \
