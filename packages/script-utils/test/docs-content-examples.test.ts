@@ -270,6 +270,58 @@ describe("the example rules", () => {
     ]);
   });
 
+  it("passes a page with no example that carries no code, and holds it to Examples", () => {
+    // A page that only describes, in prose, an example kept elsewhere has no code to write from a
+    // file. It is still listed under Examples.
+    const prose = page(
+      "example-overview",
+      "The examples",
+      "## What they show\n\n`run()` starts one.\n~ a note\n\n## Codes\n\n" +
+        "A fence opens with ``` on a line of its own.\n",
+    );
+    expect(check([prose], [])).toEqual([]);
+    const findings = lines(
+      checkDocsContent({
+        pages: [...basePages(), prose],
+        sidebars: JSON.stringify({
+          docs: [
+            "intro",
+            { type: "category", label: "Installation", items: ["installation"] },
+            { type: "category", label: "Quickstart", items: ["quickstart"] },
+            { type: "category", label: "How-to guides", items: ["read-a-field"] },
+            { type: "category", label: "Explanation", items: ["the-model"] },
+            { type: "category", label: "Reference", items: [LIMITATIONS_PAGE, "example-overview"] },
+            { type: "category", label: "Troubleshooting", items: ["troubleshooting"] },
+            "testing-and-quality",
+            "performance",
+          ],
+        }),
+        misplaced: [],
+        examples: [],
+      }),
+    );
+    expect(findings).toEqual([
+      'example-overview.md:0 [example-page] the page is listed in "Reference": an example page ' +
+        "is listed under Examples",
+    ]);
+  });
+
+  it.each([
+    ["a fence", "Run it:\n\n```bash\nnpm start\n```\n"],
+    ["a tilde fence", "~~~ts\nrun();\n~~~\n"],
+    ["a fence in a list item", "- Run it:\n\n      ```bash\n      npm start\n      ```\n"],
+    ["a Code heading", `${CODE_HEADING}\n\nThe code.\n`],
+    ["a Code heading on its last line", `Intro.\n\n${CODE_HEADING}`],
+    ["an HTML code block", "<pre>npm start</pre>\n"],
+    ["a code component", '<CodeBlock language="ts">run()</CodeBlock>\n'],
+  ])("still fails a page with no example that carries %s", (_, body) => {
+    const shown = page("example-overview", "The examples", body);
+    expect(check([shown], [])).toEqual([
+      "example-overview.md:0 [example-page] there is no example for this page: no " +
+        "examples/overview.ts, .mts, .js or .mjs, and no folder examples/overview/",
+    ]);
+  });
+
   it("passes a page whose example is a folder, which is not held to a script's headings", () => {
     // A Terraform module's example is a root module: a folder of files, not one script.
     const folder: Page = page("example-complete", "The complete example", "## What it deploys\n");

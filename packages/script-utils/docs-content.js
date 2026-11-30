@@ -241,21 +241,21 @@ export const IMPERATIVE_VERBS = Object.freeze(
     "audit authenticate authorize avoid bill branch bring build bundle calculate call cancel",
     "capture catch chain change check choose clean clear close collect combine compare compose",
     "compute configure confirm connect contribute convert copy correct count create customize",
-    "de-identify debug decide declare decode decrypt define delete deploy describe detect diagnose",
-    "diff disable discover dispatch display draw drive drop edit emit enable encode encrypt enforce",
-    "enrich ensure escape evaluate exclude expand export extend extract fetch filter find fix flag",
-    "follow format forward generate get give group guard handle hash hide host identify ignore",
-    "implement import include inspect install integrate join keep label launch link listen load",
-    "locate lock look make manage map mask match measure merge migrate mock modify monitor move",
-    "name navigate normalize notify observe open organize override parse pass pause persist pin",
-    "plug post prepare preserve prevent print property-test protect prove provide publish pull push",
-    "put query queue read rebuild receive recover redact reduce refresh register reject reload",
-    "remove rename render reorder repair replace replay resend reset resolve respond restart",
-    "restore retry return reuse rotate route run sanitize save scale scan search secure select send",
-    "separate serialize serve set share ship show sign simulate skip sort split start stop store",
-    "stream strip subscribe supply swap switch sync take tell test throttle tokenize tolerate trace",
-    "track transform translate triage trim troubleshoot tune turn type undo unpack update upgrade",
-    "upload use validate verify wait walk warn watch wrap write",
+    "de-identify debug decide declare decode decrypt define delete deploy describe destroy detect",
+    "diagnose diff disable discover dispatch display draw drive drop edit emit enable encode encrypt",
+    "enforce enrich ensure escape evaluate exclude expand export extend extract fetch filter find",
+    "fix flag follow format forward generate get give group guard handle hash hide host identify",
+    "ignore implement import include inspect install integrate join keep label launch link listen",
+    "load locate lock look make manage map mask match measure merge migrate mock modify monitor",
+    "move name navigate normalize notify observe open organize override parse pass pause persist",
+    "pin place plug post prepare preserve prevent print property-test protect prove provide",
+    "publish pull push put query queue read rebuild receive recover redact reduce refresh register",
+    "reject reload remove rename render reorder repair replace replay resend reset resolve respond",
+    "restart restore retry return reuse rotate route run sanitize save scale scan search secure",
+    "select send separate serialize serve set share ship show sign simulate skip sort split start",
+    "stop store stream strip subscribe supply swap switch sync take tell test throttle tokenize",
+    "tolerate trace track transform translate triage trim troubleshoot tune turn type undo unpack",
+    "update upgrade upload use validate verify wait walk warn watch wrap write",
   ]
     .join(" ")
     .split(" "),
@@ -1309,8 +1309,8 @@ const EXAMPLE_HEADINGS_TEXT = `${EXAMPLE_HEADINGS.slice(0, -1).join(", ")} and $
 /**
  * Check every example page against its example: each example has its page, listed under Examples,
  * with the four headings in order, a fenced block under Expected output, and a Code section that is
- * what the generator writes from the file; each example page has its example; and the Examples
- * category holds example pages only.
+ * what the generator writes from the file; each example page that carries code has its example;
+ * and the Examples category holds example pages only.
  *
  * @param {{ name: string, text: string }[]} pages The pages.
  * @param {Map<string, string>} kinds Each listed page's top-level category.
@@ -1350,7 +1350,7 @@ function checkExamples(pages, kinds, examples, add, folders) {
     const kind = kinds.get(page.name);
     if (page.name.startsWith(EXAMPLE_PAGE_PREFIX)) {
       const name = page.name.slice(EXAMPLE_PAGE_PREFIX.length);
-      if (!stems.has(name) && !folderNames.has(name)) {
+      if (!stems.has(name) && !folderNames.has(name) && carriesCode(page.text)) {
         const tried = Object.keys(EXAMPLE_LANGUAGES)
           .join(", ")
           .replace(/, ([^,]*)$/, " or $1");
@@ -1379,6 +1379,19 @@ function checkExamples(pages, kinds, examples, add, folders) {
       );
     }
   }
+}
+
+/**
+ * Whether a page carries code: a fenced block at any indent, a Code heading, or an HTML or MDX code
+ * block. A page under `example-<name>` with no example in examples/ is a finding only when it does,
+ * since its code then has no file to be written from; a page that carries none (prose about an
+ * example kept elsewhere) has nothing for the check to hold to a file.
+ *
+ * @param {string} text The page.
+ * @returns {boolean} True when the page carries code.
+ */
+function carriesCode(text) {
+  return /^\s*(?:`{3,}|~{3,}|## Code\s*$)|<(?:pre|code|CodeBlock)\b/im.test(text);
 }
 
 /**
