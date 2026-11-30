@@ -62,6 +62,13 @@ reached by neither.
 
 So `all` mode considers every path the index carries. The two READ filters still apply on both
 sweeping routes, so the Markdown exemption and `excludedPaths` mean one thing rather than two.
+
+Amended 2026-11-29: a tracked file outside every root is also read from the working tree, when a
+regular file is there and no component of its path is a symbolic link, and the union then reads
+the index copy only when the two differ, as it does under a root. Read from the index alone, an
+unstaged edit to such a file was never opened on a local run, so the run reported clean over a value
+the next commit would carry. A hit in the file on disk names the bare path. A file read this way
+never credits a scan root.
 `--staged` is untouched: it keeps its own scope, which is what a COMMIT is blocked on.
 
 ### 3. The remaining absences (AC-11, AC-13, AC-14, AC-15, AC-18)

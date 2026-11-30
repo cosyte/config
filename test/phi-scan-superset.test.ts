@@ -827,10 +827,10 @@ describe("SUPERSET: everything the consumer's local variant did on the engine ha
         detect: (ctx) => seen.push(ctx.path),
       });
       expect(deduped.code, deduped.out).toBe(0);
-      // The WALK offers `src/index.ts` exactly once, which is what dedupe of the root spellings
-      // buys. The other loci are the index route's, which is not bounded by the roots (AC-12), so
-      // the assertion is on the walk's own targets rather than on the whole offer list.
-      expect(seen.filter((p) => !p.includes("(git index"))).toEqual(["src/index.ts"]);
+      // `src/index.ts` is offered exactly once, which is what dedupe of the root spellings buys.
+      // The other loci are the tracked files outside the root, which `all` mode reads too (AC-12),
+      // so the assertion is on this one path rather than on the whole offer list.
+      expect(seen.filter((p) => p.startsWith("src/"))).toEqual(["src/index.ts"]);
     } finally {
       rmSync(outside, { force: true });
     }

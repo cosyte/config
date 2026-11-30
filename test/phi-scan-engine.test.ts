@@ -466,7 +466,7 @@ describe("the two containments a reviewer falsified, now enforced rather than as
 });
 
 describe("whole-repository scan roots, which is what a fresh scaffold needs", () => {
-  it("reads a TRACKED file no narrow root covers, through the index, and still bounds the WALK", () => {
+  it("reads a TRACKED file no narrow root covers, and still bounds the WALK", () => {
     // THE ROOTS BOUND THE WALK AND NOT THE INDEX (AC-12), and this case is the discrimination
     // between the two halves. It used to assert that narrow roots left `test/leak.test.ts`
     // unread and that widening them to `["."]` was the fix; the index route now reads every path
@@ -480,9 +480,11 @@ describe("whole-repository scan roots, which is what a fresh scaffold needs", ()
     write("src/index.ts", "export const x = 1;\n");
     commitAll();
 
+    // Its copy on disk is read and carries the identifier, so the hit names the bare path.
     const narrow = run({ scanRoots: ["test/fixtures", "src"] });
     expect(narrow.code, narrow.out).toBe(1);
-    expect(narrow.out).toContain("test/leak.test.ts (git index)");
+    expect(narrow.out).toContain("HIT: test/leak.test.ts\n");
+    expect(narrow.out).not.toContain("(git index");
 
     const wide = run();
     expect(wide.code).toBe(1);

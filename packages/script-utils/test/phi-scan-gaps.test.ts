@@ -370,12 +370,72 @@ describe("AC-12: `all` mode considers every path the INDEX carries", () => {
 
     const r = run({ scanRoots: ["src"] });
     expect(r.code, r.err).toBe(1);
-    expect(r.err).toContain("examples/data/sample.txt (git index)");
+    expect(r.err).toContain("HIT: examples/data/sample.txt\n");
 
     // ...and the WALK is still bounded by the roots, so the two halves are distinguishable: an
     // UNTRACKED file outside them is read by neither route, because git carries no bytes for it.
     write("examples/data/untracked.txt", `ssn ${SSN}\n`);
     expect(run({ scanRoots: ["src"] }).err).not.toContain("examples/data/untracked.txt");
+  });
+
+  it("AC-12: reads the working-tree copy of a tracked file outside every root, as CI reads a clean checkout", () => {
+    // A tracked file outside the roots used to be read only from the bytes git carries, so an
+    // UNSTAGED edit to it was never opened on a local run: clean here, a hit after the next commit.
+    write("src/index.ts", "export const x = 1;\n");
+    write("docs/sample.txt", "nothing to see\n");
+    commitAll();
+    expect(run({ scanRoots: ["src"] }).code).toBe(0);
+
+    write("docs/sample.txt", `ssn ${SSN}\n`);
+    const edited = run({ scanRoots: ["src"] });
+    expect(edited.code, edited.err).toBe(1);
+    expect(edited.err).toContain(`HIT: docs/sample.txt\n  ${SSN_FINDING}`);
+    expect(edited.err).not.toContain("(git index");
+    expect(edited.err).not.toContain(SSN);
+
+    // The index copy is still read when the two differ, and labelled so: re-staging is the fix.
+    commitAll();
+    write("docs/sample.txt", "nothing to see\n");
+    const scrubbed = run({ scanRoots: ["src"] });
+    expect(scrubbed.code, scrubbed.err).toBe(1);
+    expect(scrubbed.err).toContain("HIT: docs/sample.txt (git index; the working tree differs)");
+
+    // A copy that is gone from disk, or a path a directory now occupies, is read from the index.
+    rmSync(abs("docs/sample.txt"));
+    const deleted = run({ scanRoots: ["src"] });
+    expect(deleted.code, deleted.err).toBe(1);
+    expect(deleted.err).toContain("HIT: docs/sample.txt (git index)\n");
+    mkdirSync(abs("docs/sample.txt"));
+    expect(run({ scanRoots: ["src"] }).err).toContain("HIT: docs/sample.txt (git index)\n");
+  });
+
+  it("AC-12: never follows a link at a tracked path outside every root, and reads the index there", () => {
+    const outside = join(repo, "..", "phi-scan-gaps-outside-link-target.txt");
+    writeFileSync(outside, `ssn ${SSN}\n`, "utf8");
+    try {
+      write("src/index.ts", "export const x = 1;\n");
+      write("docs/sample.txt", "nothing to see\n");
+      write("docs/inner/deep.txt", "nothing to see\n");
+      commitAll();
+      // The tracked file replaced on disk by a link, and a tracked file reached through a linked
+      // directory: neither link is followed, so the identifier on the far side is not read.
+      rmSync(abs("docs/sample.txt"));
+      symlinkSync(outside, abs("docs/sample.txt"));
+      rmSync(abs("docs/inner"), { recursive: true });
+      mkdirSync(join(repo, "..", "phi-scan-gaps-linked-dir"), { recursive: true });
+      writeFileSync(join(repo, "..", "phi-scan-gaps-linked-dir", "deep.txt"), `ssn ${SSN}\n`);
+      symlinkSync(join(repo, "..", "phi-scan-gaps-linked-dir"), abs("docs/inner"));
+      const seen: string[] = [];
+      const r = run({ scanRoots: ["src"], detect: (ctx) => seen.push(ctx.path) });
+      expect(r.code, r.err).toBe(0);
+      expect(seen).toContain("docs/sample.txt (git index)");
+      expect(seen).toContain("docs/inner/deep.txt (git index)");
+      expect(seen).not.toContain("docs/sample.txt");
+      expect(seen).not.toContain("docs/inner/deep.txt");
+    } finally {
+      rmSync(outside, { force: true });
+      rmSync(join(repo, "..", "phi-scan-gaps-linked-dir"), { recursive: true, force: true });
+    }
   });
 
   it("AC-12: REFUSES a tracked symbolic link and a GITLINK outside every walk root", () => {

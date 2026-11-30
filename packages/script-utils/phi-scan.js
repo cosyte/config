@@ -444,8 +444,10 @@ export function isFictionalPhone(value) {
  * The `detect` callback is handed the LOCUS as `path`, so a caller cannot get this wrong.
  *
  * THE INDEX HALF IS NOT NARROWED BY `scanRoots`: every path the index carries is considered, because
- * a root list is the WALK's scope and not a statement about what the repository carries. `--staged`
- * is untouched by that and keeps its own scope, which is what a COMMIT is blocked on.
+ * a root list is the WALK's scope and not a statement about what the repository carries. A tracked
+ * file outside every root is read from disk too, before the union, so an unstaged edit to it is seen
+ * on a local run as CI sees it on a clean checkout. `--staged` is untouched by that and keeps its
+ * own scope, which is what a COMMIT is blocked on.
  *
  * `all` MODE REFUSES WHEN GIT CANNOT READ THE INDEX, OR READS IT EMPTY, and the two arrive through
  * DIFFERENT branches and carry DIFFERENT sentences, because the remedies differ. Measured on git 2.39.5: a directory that is no repository at all FATALS (exit
@@ -1368,6 +1370,41 @@ class PhiScan {
   }
 
   /**
+   * The working-tree copy of every in-scope tracked path the walk did not list: a tracked file
+   * outside every scan root, read from disk the way the walk reads one under a root.
+   *
+   * WITHOUT THIS, SUCH A FILE WAS READ ONLY FROM THE BYTES GIT CARRIES. That is the same verdict
+   * as CI's on a clean checkout, and a different one on a developer's machine: an unstaged edit to
+   * a tracked file outside the roots was never opened, so a local run reported clean over a value
+   * the next commit would carry. Its disk copy is now read first, and the union then reads the
+   * index copy only when the two differ, as it does for a file under a root. So a hit in the file
+   * on disk names the bare path, and a hit only in the index names `(git index; the working tree
+   * differs)`.
+   *
+   * ONLY A REGULAR FILE IS READ, AND NOTHING ELSE CHANGES. A path that is missing on disk, occupied
+   * by a directory, or is or passes through a symbolic link is not read here; the union reads the
+   * bytes git carries at it, labelled `(git index)`, exactly as before, and a tracked link is
+   * refused by the index route on its own mode. A file read here is outside the walk, so it never
+   * credits a scan root.
+   *
+   * @param {Map<string, import("./phi-scan.js").IndexEntry>} index
+   * @param {Set<string>} walked The repo-relative paths the walk listed.
+   * @returns {import("./phi-scan.js").Target[]}
+   */
+  buildTargetsForTrackedOnDisk(index, walked) {
+    /** @type {import("./phi-scan.js").Target[]} */
+    const targets = [];
+    for (const path of this.unionCandidatePaths(index)) {
+      if (walked.has(path)) continue;
+      if (linkOnPath(this.cfg.repoRoot, path) !== null) continue;
+      const abs = this.absolutePath(path);
+      if (!lstatOrNull(abs)?.isFile()) continue;
+      targets.push({ path, read: () => readFileSync(abs) });
+    }
+    return targets;
+  }
+
+  /**
    * THE UNION HALF of `all` mode: the bytes git carries at every in-scope tracked path whose bytes
    * the walk did not already read VERBATIM.
    *
@@ -2287,6 +2324,14 @@ class PhiScan {
     // is not evidence that anything under a root exists on disk. `read` itself keeps both halves,
     // because the completeness rule needs every read the run took.
     const walkRead = new Set(read);
+
+    // THE TRACKED FILES THE WALK DID NOT LIST, READ FROM DISK. After the freeze above, so a file
+    // read here cannot credit a root; before the union, so the union can skip a copy that matches.
+    if (index !== null) {
+      const walked = new Set(targets.map((t) => t.path));
+      const diskFailure = sweep(this.buildTargetsForTrackedOnDisk(index, walked));
+      if (diskFailure !== null) return diskFailure;
+    }
 
     // THE INDEX ROUTE'S OWN REFUSALS, RAISED HERE RATHER THAN WHERE THEY ARE COMPUTED (AC-15). An
     // unmerged entry or a tracked link anywhere in the index refuses the whole sweep, and the walk
