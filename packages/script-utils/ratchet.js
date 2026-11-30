@@ -346,10 +346,14 @@ export function findExceptionComments(text) {
       const after = rest.slice(run.length);
       const reason = after.startsWith(":") ? after.slice(1).trim() : "";
       if (namesAMutator(run)) {
+        // The trailing commas and spaces come off one at a time: a pattern anchored at the end
+        // would be tried from every space in a long run, in time that grows with its square.
+        let list = run.trim();
+        while (list.endsWith(",")) list = list.slice(0, -1).trimEnd();
         found.push({
           line: i + 1,
           tool: "mutation",
-          directive: `disable ${run.replace(/[\s,]+$/, "").trim()}`,
+          directive: `disable ${list}`,
           reason: reason === "" ? null : reason,
         });
       }

@@ -498,6 +498,8 @@ describe("findExceptionComments", () => {
       "/* a note */ /* Stryker disable next-line Regex: the second block comment */",
       "/*  Stryker disable all: two spaces */",
       "// Stryker disable  StringLiteral: two spaces before the list",
+      "// Stryker disable all , 4x: a space before the comma",
+      "// Stryker disable , StringLiteral: a comma first",
     ].join("\n");
     expect(findExceptionComments(text)).toEqual([
       { line: 10, tool: "mutation", directive: "disable all", reason: "after code" },
@@ -565,6 +567,28 @@ describe("findExceptionComments", () => {
         directive: "disable StringLiteral",
         reason: "two spaces before the list",
       },
+      { line: 33, tool: "mutation", directive: "disable all", reason: null },
+      {
+        line: 34,
+        tool: "mutation",
+        directive: "disable , StringLiteral",
+        reason: "a comma first",
+      },
+    ]);
+  });
+
+  it("reads a directive with a long run of spaces in its list in linear time", () => {
+    const spaces = " ".repeat(50_000);
+    const text = [
+      `// Stryker disable all,${spaces}x: a long list`,
+      `// Stryker disable all,${spaces}4: a long list cut by a digit`,
+    ].join("\n");
+    const started = performance.now();
+    const found = findExceptionComments(text);
+    expect(performance.now() - started, "the read took too long").toBeLessThan(1_000);
+    expect(found.map((f) => [f.line, f.directive.length, f.reason])).toEqual([
+      [1, "disable all,".length + spaces.length + 1, "a long list"],
+      [2, "disable all".length, null],
     ]);
   });
 
