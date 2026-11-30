@@ -186,6 +186,11 @@ Got AssertionError [ERR_ASSERTION]: round-trip: parse(serialize(x)) is not deep-
 
 That is a real run, of a serializer that drops `;`.
 
+A fuzz target runs on a time budget rather than a depth: `COSYTE_PROPERTY_SECONDS=600` (or
+`seconds: 600` in a runner's options, the variable winning) runs cases until the budget is spent,
+whatever `numRuns` says, and a failure still ends the run at the first counterexample with its
+replay line.
+
 Setting those two variables (or passing `seed` and `path` to the runner) runs that one case again,
 already shrunk, so a nightly failure becomes a local one. A value that is set but malformed throws
 rather than being ignored, so a nightly job that typed its depth wrong cannot quietly run the

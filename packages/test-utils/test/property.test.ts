@@ -40,6 +40,7 @@ describe("resolvePropertyRun", () => {
       runs: "COSYTE_PROPERTY_RUNS",
       seed: "COSYTE_PROPERTY_SEED",
       path: "COSYTE_PROPERTY_PATH",
+      seconds: "COSYTE_PROPERTY_SECONDS",
     });
     expect(Object.isFrozen(PROPERTY_ENV)).toBe(true);
     expect(resolvePropertyRun({ numRuns: 50 }, { COSYTE_PROPERTY_RUNS: "10000" })).toEqual({
@@ -146,6 +147,33 @@ describe("resolvePropertyRun", () => {
     expect(() => resolvePropertyRun({ path: "1" }, {})).toThrow(/needs its seed/);
   });
 
+  it("takes a time budget from the options or the environment, the environment winning", () => {
+    expect(resolvePropertyRun({ seconds: 2 }, {})).toStrictEqual({ numRuns: 100, seconds: 2 });
+    expect(resolvePropertyRun({ seconds: 0.25 }, {})).toStrictEqual({
+      numRuns: 100,
+      seconds: 0.25,
+    });
+    expect(resolvePropertyRun({ seconds: 2 }, { COSYTE_PROPERTY_SECONDS: "600" })).toStrictEqual({
+      numRuns: 100,
+      seconds: 600,
+    });
+    expect(resolvePropertyRun({}, { COSYTE_PROPERTY_SECONDS: "" })).toStrictEqual({
+      numRuns: 100,
+    });
+    for (const bad of ["0", "1.5", "-3", "10s", " 5"]) {
+      expect(() => resolvePropertyRun({}, { COSYTE_PROPERTY_SECONDS: bad }), bad).toThrow(
+        new RangeError(
+          `COSYTE_PROPERTY_SECONDS must be a whole number of seconds, 1 or more, got ${JSON.stringify(bad)}`,
+        ),
+      );
+    }
+    for (const bad of [0, -1, Number.NaN, Number.POSITIVE_INFINITY]) {
+      expect(() => resolvePropertyRun({ seconds: bad }, {}), String(bad)).toThrow(
+        new RangeError(`seconds must be a time budget over 0, got ${String(bad)}`),
+      );
+    }
+  });
+
   it("reads process.env when no environment is passed", () => {
     vi.stubEnv("COSYTE_PROPERTY_RUNS", "321");
     expect(resolvePropertyRun({})).toStrictEqual({ numRuns: 321 });
@@ -213,6 +241,38 @@ describe("assertProperty", () => {
       ),
     ).toThrow(/Counterexample: \[501\]/);
     expect(seen).toEqual([501]);
+  });
+
+  it("under a time budget, runs cases until the budget is spent rather than stopping at the depth", () => {
+    let calls = 0;
+    const started = Date.now();
+    assertProperty(
+      "holds",
+      fc.property(fc.integer(), () => {
+        calls += 1;
+        // A case that takes a moment, so the budget, not the depth, ends the run.
+        const until = Date.now() + 1;
+        while (Date.now() < until);
+        return true;
+      }),
+      { numRuns: 5, seconds: 0.3 },
+      {},
+    );
+    const elapsed = Date.now() - started;
+    expect(calls).toBeGreaterThan(5);
+    expect(elapsed).toBeGreaterThanOrEqual(250);
+    expect(elapsed).toBeLessThan(5_000);
+  });
+
+  it("under a time budget, still fails at the first counterexample with its replay line", () => {
+    expect(() =>
+      assertProperty(
+        "small numbers",
+        fc.property(fc.integer({ min: 0, max: 1000 }), (n) => n <= 500),
+        { seed: 42 },
+        { COSYTE_PROPERTY_SECONDS: "5" },
+      ),
+    ).toThrow(/^small numbers: property failed after \d+ case\(s\)[\s\S]*Replay exactly: /);
   });
 
   it("passes a property that a different seed would have failed, when the seed says so", () => {

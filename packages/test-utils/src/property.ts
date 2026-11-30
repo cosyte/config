@@ -8,6 +8,8 @@
  * - **Replay.** A failure prints its seed and its path. Setting `COSYTE_PROPERTY_SEED` and
  *   `COSYTE_PROPERTY_PATH` to them (or passing `seed` and `path`) runs that one failing case
  *   again, already shrunk, so a nightly failure becomes a local one.
+ * - **Time budget.** `COSYTE_PROPERTY_SECONDS` (or `seconds`) runs cases until that much time is
+ *   spent instead of stopping at the depth, which is how a fuzz target runs at night.
  *
  * The environment wins over a runner's own options, so a deep run or a replay never needs a code
  * change. A value that is set but malformed throws rather than being ignored: a nightly job that
@@ -30,6 +32,8 @@ export const PROPERTY_ENV = Object.freeze({
   seed: "COSYTE_PROPERTY_SEED",
   /** The path of the failing case, as a failure printed it; needs the seed. */
   path: "COSYTE_PROPERTY_PATH",
+  /** A time budget in whole seconds: cases run until it is spent, whatever the depth. */
+  seconds: "COSYTE_PROPERTY_SECONDS",
 } as const);
 
 /** The run options every property runner takes. */
@@ -40,13 +44,19 @@ export interface PropertyRunOptions {
   readonly seed?: number;
   /** The path of one case to replay, with its seed; `COSYTE_PROPERTY_PATH` wins. */
   readonly path?: string;
+  /**
+   * A time budget in seconds: cases run until it is spent instead of stopping at `numRuns`, and a
+   * failure still ends the run at once. `COSYTE_PROPERTY_SECONDS` wins.
+   */
+  readonly seconds?: number;
 }
 
-/** What a property run resolves to: the depth, and the seed and path when replaying. */
+/** What a property run resolves to: the depth, the seed and path when replaying, and a budget. */
 export interface ResolvedPropertyRun {
   readonly numRuns: number;
   readonly seed?: number;
   readonly path?: string;
+  readonly seconds?: number;
 }
 
 /**
@@ -105,7 +115,14 @@ export function resolvePropertyRun(
     /^\d+(?::\d+)*$/,
     "a path like 0:3:1, as a failure printed it",
   );
+  const budget = readEnv(
+    env,
+    PROPERTY_ENV.seconds,
+    /^[1-9]\d*$/,
+    "a whole number of seconds, 1 or more",
+  );
   const numRuns = runs === undefined ? (options.numRuns ?? DEFAULT_NUM_RUNS) : Number(runs);
+  const seconds = budget === undefined ? options.seconds : Number(budget);
   const resolvedSeed = seed === undefined ? options.seed : Number(seed);
   const resolvedPath = path ?? options.path;
   if (!Number.isInteger(numRuns) || numRuns < 1) {
@@ -114,10 +131,14 @@ export function resolvePropertyRun(
   if (resolvedPath !== undefined && resolvedSeed === undefined) {
     throw new RangeError(`a replay path needs its seed: set ${PROPERTY_ENV.seed} too`);
   }
+  if (seconds !== undefined && !(seconds > 0 && Number.isFinite(seconds))) {
+    throw new RangeError(`seconds must be a time budget over 0, got ${String(seconds)}`);
+  }
   return {
     numRuns,
     ...(resolvedSeed === undefined ? {} : { seed: resolvedSeed }),
     ...(resolvedPath === undefined ? {} : { path: resolvedPath }),
+    ...(seconds === undefined ? {} : { seconds }),
   };
 }
 
@@ -188,8 +209,16 @@ function checkParameters<Ts>(
   options: PropertyRunOptions,
   env: Readonly<Record<string, string | undefined>>,
 ): FcParameters<Ts> {
-  const run = resolvePropertyRun(options, env);
-  return { ...run, endOnFailure: run.path !== undefined, includeErrorInReport: true };
+  const { seconds, ...run } = resolvePropertyRun(options, env);
+  return {
+    ...run,
+    // Under a time budget the run goes on until the budget is spent, not until the depth.
+    ...(seconds === undefined
+      ? {}
+      : { numRuns: Number.MAX_SAFE_INTEGER, interruptAfterTimeLimit: seconds * 1000 }),
+    endOnFailure: run.path !== undefined,
+    includeErrorInReport: true,
+  };
 }
 
 /**
