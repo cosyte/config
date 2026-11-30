@@ -30,7 +30,8 @@ no manifest edit. On a `0.0.z` version the caret admits that version alone.
 A row names the EARLIEST version that carries its capability, which is not always the version you
 want. An adoption that needs more than one capability starts its range at the highest version among
 the rows it needs, so anything reaching `./internal-refs`, `./attw` or the packed gate declares
-`^0.1.0`. That is also the current `latest`.
+`^0.1.0`. That was `latest` when this map was measured (2026-09-21); it is not the current one.
+`npm view @cosyte/script-utils dist-tags.latest` gives the current one.
 
 ### The limit beside each capability
 
@@ -114,8 +115,8 @@ Nothing here is inferred. `exports` fixes the three subpath rows and the tarball
 packed gate row, because the `files` field is not preserved in registry metadata.
 
 ```sh
-npm view @cosyte/script-utils versions --json          # ["0.0.1","0.0.2","0.1.0"]
-npm view @cosyte/script-utils dist-tags --json         # {"latest":"0.1.0"}
+npm view @cosyte/script-utils versions --json          # ["0.0.1","0.0.2","0.1.0"] on 2026-09-21
+npm view @cosyte/script-utils dist-tags --json         # {"latest":"0.1.0"} on 2026-09-21
 npm view @cosyte/script-utils@0.0.1 exports --json     # "." only
 npm view @cosyte/script-utils@0.0.2 exports --json     # "." and "./phi-scan"
 npm view @cosyte/script-utils@0.1.0 exports --json     # adds "./internal-refs" and "./attw"
