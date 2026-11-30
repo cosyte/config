@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.6
+
+### Patch Changes
+
+- 02fb226: The package's `package.json` now declares `"engines": { "node": ">=22.14" }`, the Node floor its README already stated, where it declared none.
+
 ## 0.1.5
 
 ### Patch Changes

@@ -1,5 +1,62 @@
 # Changelog
 
+## 0.1.19
+
+### Patch Changes
+
+- e8a0df9: The shipped catalog (`@cosyte/script-utils/catalog`) now carries each library's current release line from npm: 0.2 for hl7, fhir, ccda, x12, ncpdp, astm, dicom, terminology, deid, dates and cli, and 0.3 for transform.
+- e8a0df9: `cosyte-docs-content` now accepts a folder at the top of `examples/` as the example of a page `example-<name>.md`, where it used to fail every such page with "there is no example for this page" unless a `.ts`, `.mts`, `.js` or `.mjs` file had that name.
+
+  A Terraform module's examples are root modules, folders of files, so a module could not pass the check. A page whose example is a folder must still be listed under Examples; it is not held to the four headings or the Code section, since no one file is its code. No folder is asked for a page, so a folder of data needs none. Script examples are held exactly as before.
+
+- e8a0df9: `cosyte-docs-content` now reads a Reference page as a configuration or command reference, which must name its source in `held_by`, only when its title also uses the surface word (cli, command, config, options, settings and the rest) as a word of its own.
+
+  Before, any page id holding one of those words counted, so a page such as `cosyte-cli` titled "The cosyte-cli skill" was asked for a `held_by` it has no reason to carry. A page whose id and title both name the surface, such as `configuration-reference` titled "Configuration reference", is held exactly as before.
+
+- e8a0df9: `scripts/check-no-emdash.exclude` takes a new entry, `PATH exempt at line N`, that sets aside exactly one em or en dash on line N of PATH and fails the run when the scan does not find it there.
+
+  Before, frozen input that must keep a dash (a captured fixture a test reads byte for byte) could only be left out whole, which also left out every other line of the file. With an exempt place the file is read in full: a second dash on that line, or one anywhere else in the file, still fails. Because the declared dash must be found, each exempt place also shows that the scan read the file. The OK line counts the exempt places.
+
+- e8a0df9: `cosyte-no-emdash` (and the packed `check-no-emdash.sh`) now reports each hit by its place alone, `path:line` for a tracked file and `LABEL:line` for text read with `--stdin`, where it used to print the whole matched line.
+
+  A report that quotes the line copies whatever else the line held into the log that reads it, and `--stdin` reads pull request titles, bodies and commit messages. What is refused, the exit codes and the OK line are unchanged. A tool that read the old `path:line:text` output now reads `path:line`.
+
+- b841ca4: The PHI scan (`runPhiScan`, `cosyte-phi-scan`) now hands a field detector the text of a file without a leading UTF-8 byte order mark, so a detector that looks for its header at the start of the text (an HL7 `MSH` segment, an X12 `ISA`) finds it in a file that begins with one.
+
+  Before, the mark reached a detector as the first character of `text`, and a detector that tested the first segment for its header read none of the fields after it. Only one leading mark is dropped, as a UTF-8 decoder drops it; `bytes` still carries every byte of the file.
+
+- b841ca4: The PHI scan's clean line (`runPhiScan`, `cosyte-phi-scan`) now says how many files it read, as `[phi-scan] OK: no hits (12 file(s) scanned)`, where it used to print a bare `OK: no hits` that read the same over no files as over a whole corpus.
+
+  The count is of distinct paths whose bytes the run actually read, on every route, so `--staged` with nothing staged prints `(0 file(s) scanned)`. A run that skipped an untracked file gone between enumeration and read prints both, as `(12 file(s) scanned, 1 untracked file(s) skipped, see stderr)`. Hits and refusals print what they printed before.
+
+  What a caller must change: a test that compares the clean line whole (`toBe("[phi-scan] OK: no hits\n")`), or matches the skipped form from its opening parenthesis, compares the new line or matches `OK: no hits` alone.
+
+- b841ca4: A PHI scan hit from the cross-cutting floor (`runPhiScan`, `cosyte-phi-scan`) now names the line the dashed SSN shape or the email address is on, as `segment=(ssn) line 3 (dashed SSN pattern)`, where it used to name no line at all.
+
+  A line ends at CR LF, CR or LF, each one line end, so a hit in a CR-only file (HL7 v2 as it travels) names its own line rather than line 1. The line starts are found once per file, so placing every hit costs time in proportion to the file's length: a file with a hit on each of 40,000 lines is placed in well under a second. A hit that only the escape-decoded view of a JavaScript or TypeScript source finds names no line, since a decoded `\n` escape is a line break the file does not have.
+
+  What a caller must change: a test that matches a floor hit as `segment=(ssn) (dashed SSN pattern)` or `segment=(email) (email with non-test domain)` matches it with the line, as `segment=(ssn) line 1 (dashed SSN pattern)`, or matches the rule's words alone.
+
+- b841ca4: The PHI scan (`runPhiScan`, `cosyte-phi-scan`) now reads Markdown files: the default `isWalkReadable` reads every file, and `cosyte-phi-scan` reads every file on every route, where both used to leave every `.md` file out.
+
+  Before, a tracked `.md` file was read by neither sweeping route, so a value in `README.md`, `CHANGELOG.md` (both ship in a package), a docs page or a decision record reached no gate, while the same file named on the command line was scanned. A repository that passes its own `isWalkReadable` or `isStagedReadable` is unaffected; `exemptsMarkdown` is still exported for a caller that chooses to leave Markdown out.
+
+  What a caller must change: a repository that relies on the default now has its Markdown files scanned, and a genuinely synthetic value in one is declared in `scripts/phi-allow-list.txt` like any other (an `EMAILDOMAIN` for an address, an `ID` for an identifier, or the line the repository's field detector reads), or the file is named in `excludedPaths` or `scripts/phi-scan.exclude` with a written reason. A test that expected a `.md` file to be skipped by default expects it to be read.
+
+- b841ca4: `runPhiScan --staged` now refuses a staged symbolic link or gitlink wherever it sits, as the whole-repository sweep refuses it, where it used to refuse one only when the caller's `isStagedReadable` admitted the path.
+
+  Before, a staged link whose name the caller's staged scope declined passed the commit gate at exit 0: a link named `notes.md` under a Markdown read filter, or any link outside a narrow staged scope, while the sweep CI runs refused the same entry. A link's name says nothing about what it points at, so the staged route now applies the sweep's own rule: every staged entry that is not a regular blob, and that `excludedPaths` does not name, is refused at the refuse code, naming the path and never the link's target. Which regular files a commit is blocked on is still `isStagedReadable`'s decision alone.
+
+- b841ca4: The whole-repository PHI sweep (`runPhiScan`, `cosyte-phi-scan`) now reads the working-tree copy of a tracked file outside every scan root, where it used to read only the bytes git carries there, so an unstaged edit to such a file is scanned on a local run.
+
+  Before, a value added to a tracked file outside the roots and not yet staged was never opened, so a local run reported clean over what the next commit would carry; CI, reading a clean checkout, was unaffected. The copy on disk is read, and the bytes git carries are read as well when the two differ, as they already were for a file under a root. Only a copy that is missing falls back to the bytes git carries alone. A path that is or passes through a symbolic link, one a directory or a FIFO occupies, and one that cannot be reached (an unsearchable directory) refuses at the refuse code, naming the path, never a link's target. Every file the scan reads, under a root, outside one or named on the command line, is now opened without following a final link and checked against the file that was listed, so a link swapped in after the check is refused rather than read.
+
+  What a caller must change: a hit in such a file used to name the path with ` (git index)` after it; when the copy on disk carries the value, the hit now names the bare path, as a hit under a root does. A test that expects the label for a tracked file outside its roots that is also on disk expects the bare path.
+
+- e8a0df9: `cosyte-ratchet` now reads the reason of a coverage hint that carries a count of lines, such as `/* v8 ignore next 3 -- reason */`, where it used to read the count as part of the text and report the hint as having no reason.
+
+  A hint like that in a pull request's changed code failed `cosyte-ratchet check --base` with no reason found. It now passes with its reason listed. A hint with a count and no reason still fails, as before.
+
 ## 0.1.18
 
 ### Patch Changes
