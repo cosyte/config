@@ -400,7 +400,7 @@ describe("the guarantees, graded as guarantees rather than as behaviour that hap
       // THE TWO SURFACES THIS CHANGE ADDS carry a path and a closed-set sentence, nothing else.
       write("secret/keep.md", `ssn ${SSN}\n`);
       commitAll();
-      const starved = run({ scanRoots: ["src", "secret"] });
+      const starved = run({ scanRoots: ["src", "secret"], isWalkReadable: exemptsMarkdown });
       expect(starved.code, starved.out).toBe(2);
       expect(starved.out).toContain("secret");
       expect(starved.out).not.toContain(SSN);
@@ -524,7 +524,7 @@ describe("SUPERSET: everything the consumer's local variant did on the engine ha
     // the state the engine's own docblock names as a hole a root can fall into silently.
     write("documentation/guide.md", "nothing to see\n");
     commitAll();
-    const filtered = run({ scanRoots: ["src", "documentation"] });
+    const filtered = run({ scanRoots: ["src", "documentation"], isWalkReadable: exemptsMarkdown });
     expect(filtered.code, filtered.out).toBe(2);
     expect(filtered.out).toContain("documentation");
 
@@ -534,7 +534,10 @@ describe("SUPERSET: everything the consumer's local variant did on the engine ha
 
     // EVERY starved root is named, not just the first: a developer who has to re-run a gate once
     // per root learns to distrust it.
-    const two = run({ scanRoots: ["src", "corpus/elsewhere", "documentation"] });
+    const two = run({
+      scanRoots: ["src", "corpus/elsewhere", "documentation"],
+      isWalkReadable: exemptsMarkdown,
+    });
     expect(two.code, two.out).toBe(2);
     expect(two.out).toContain("corpus/elsewhere");
     expect(two.out).toContain("documentation");

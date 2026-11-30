@@ -487,13 +487,22 @@ describe("AC-12: `all` mode considers every path the INDEX carries", () => {
     expect(sweep.err).toContain("examples/data/sample.txt");
   });
 
-  it("AC-12: the `.md` read exemption still applies to the index route: one boundary, not two", () => {
+  it("AC-12: a tracked `.md` is read by default, and a read filter applies to both routes: one boundary, not two", () => {
+    // Markdown used to be left out of both sweeping routes by default, so a tracked `.md`,
+    // `README.md` and `CHANGELOG.md` among them, was read by no route at all.
     write("src/index.ts", "export const x = 1;\n");
+    write("src/notes.md", `ssn ${SSN}\n`);
     write("notes/secret.md", `ssn ${SSN}\n`);
     commitAll();
     const r = run({ scanRoots: ["src"] });
-    expect(r.code, r.err).toBe(0);
-    expect(r.err).not.toContain(SSN_FINDING);
+    expect(r.code, r.err).toBe(1);
+    expect(r.err).toContain(`HIT: src/notes.md\n  ${SSN_FINDING}`);
+    expect(r.err).toContain(`HIT: notes/secret.md\n  ${SSN_FINDING}`);
+
+    // A caller that passes the Markdown filter keeps it out of the walk and the index alike.
+    const filtered = run({ scanRoots: ["src"], isWalkReadable: exemptsMarkdown });
+    expect(filtered.code, filtered.err).toBe(0);
+    expect(filtered.err).not.toContain(SSN_FINDING);
   });
 });
 

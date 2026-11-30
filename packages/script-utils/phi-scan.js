@@ -86,23 +86,34 @@ class TargetReadError extends InvocationError {
 const DEFAULT_REGULAR_BLOB_MODES = new Set(["100644", "100755"]);
 
 /**
- * AXIS 2's shared default read filter for the two SWEEPING routes: Markdown is documentation rather
- * than fixture data and may legitimately describe a violator value.
+ * A read filter that leaves Markdown out, for a caller that chooses to. IT IS NO LONGER THE
+ * DEFAULT, and why it stopped being one is the reason to think before passing it.
  *
- * IT IS A DEFAULT RATHER THAN A CONSTANT SO THAT MOVING IT IS ONE CHANGE. Every `@cosyte/*` scanner
- * carries this exemption today, and a tracked `.md` is therefore read by NEITHER sweeping route
- * (the union inherits this filter on purpose, so `all` mode's verdict cannot depend on which copy of
- * a file it reached). Whether that boundary should move is a real question with a real cost on both
- * sides: `README.md` and `CHANGELOG.md` ship inside the npm tarball, and a `.md` named explicitly on
- * argv IS scanned today, so the escape is route-dependent rather than file-dependent. Moving it is a
- * deliberate change to THIS line, with its own measurement, and it then reaches every consumer
- * through a version bump.
+ * It was the shared default for both sweeping routes, on the reading that Markdown is
+ * documentation rather than fixture data. The cost of that reading was measured: a tracked `.md`
+ * was read by NEITHER sweeping route, while `README.md` and `CHANGELOG.md` ship inside the npm
+ * tarball, and documentation pages quote messages. Over the format libraries' `main` branches, the
+ * files it kept out held an email address at a real domain and person names in a message quoted
+ * in a doc page, read by no gate. A `.md` named on argv was scanned all along, so the escape was
+ * route-dependent rather than file-dependent. The default now reads every file, and a Markdown
+ * value that is genuinely synthetic is declared in the allow-list like any other.
  *
  * @param {string} relPath A repo-relative, forward-slashed path.
- * @returns {boolean} `true` when the sweeping routes may read this path's bytes.
+ * @returns {boolean} `true` when the path is not a Markdown file.
  */
 export function exemptsMarkdown(relPath) {
   return !relPath.toLowerCase().endsWith(".md");
+}
+
+/**
+ * AXIS 2's shared default read filter for the two sweeping routes: every regular file is read,
+ * Markdown included. What a repository leaves out is one literal path in `excludedPaths`, never a
+ * class of files. See `exemptsMarkdown` for the default this replaced and what it hid.
+ *
+ * @returns {boolean} Always `true`.
+ */
+function readsEveryFile() {
+  return true;
 }
 
 /**
@@ -245,7 +256,7 @@ function normalizeConfig(config) {
     exitCodes: { clean: codes.clean, hits: codes.hits, refuse: codes.refuse },
     scanRoots,
     excludedPaths: config.excludedPaths ?? new Set(),
-    isWalkReadable: config.isWalkReadable ?? exemptsMarkdown,
+    isWalkReadable: config.isWalkReadable ?? readsEveryFile,
     isStagedReadable: config.isStagedReadable,
     regularBlobModes: config.regularBlobModes ?? DEFAULT_REGULAR_BLOB_MODES,
     allowListPath: config.allowListPath ?? join(repoRoot, "scripts", "phi-allow-list.txt"),
@@ -1096,11 +1107,10 @@ class PhiScan {
    * exit 1, which this contract reserves for HITS FOUND. Deriving the kind keeps the parameter a
    * plain `string[]` and still expresses that shape.
    *
-   * THAT PARTICULAR ROOT READS NOTHING UNDER THE DEFAULT `isWalkReadable`, and the example is
-   * caveated rather than left to be copied. A file root goes through the same read filter every
-   * other file does, so with the shared Markdown exemption in place `scanRoots: ["README.md"]` was
-   * measured returning `OK: no hits` at exit 0 over a live dashed identifier. A repo porting a `.md`
-   * root has to override that filter as well.
+   * A FILE ROOT GOES THROUGH THE SAME READ FILTER EVERY OTHER FILE DOES. Under the default, which
+   * reads every file, that root is read. Under `exemptsMarkdown`, which used to be the default,
+   * `scanRoots: ["README.md"]` was measured returning `OK: no hits` at exit 0 over a live dashed
+   * identifier, so a caller that passes a filter has to check it admits its own file roots.
    *
    * WHAT DERIVING GIVES UP, STATED RATHER THAN LEFT TO BE FOUND: a declaration can notice that a root
    * is not the KIND it was meant to be, and derivation cannot. A root that was a file and became a
@@ -1117,7 +1127,7 @@ class PhiScan {
    * paragraph claimed the states in which a root contributes nothing were not enumerable, and named
    * three anyway: a MISSING root; an UNREADABLE one, which `lstatOrNull`'s bare catch reports the
    * same way (an `EACCES` on a parent directory, or an `ELOOP`); and a root whose every file the
-   * read filter drops, which is what a `.md` file root does under the default `isWalkReadable`. The
+   * read filter drops, which is what a `.md` file root does under `exemptsMarkdown`. The
    * set still is not enumerated, because nothing here has measured it to be complete - and it no
    * longer has to be. `run`'s PER-ROOT OBSERVATION RULE asks the question from the other end, of
    * the paths actually READ, so a root that yielded nothing refuses whatever put it in that state.
@@ -1351,7 +1361,7 @@ class PhiScan {
    * `scanRoots` IS THE WALK'S SCOPE AND NOT THE INDEX'S. The walk answers "what is on disk under the
    * roots this repo declared"; the index answers "what does this repository CARRY", and narrowing
    * the second by the first was measured hiding three real messages under an undeclared top-level
-   * directory from BOTH routes. The two READ filters still apply, so the `.md` exemption and
+   * directory from BOTH routes. The two READ filters still apply, so a caller's `isWalkReadable` and
    * `excludedPaths` mean the same thing on both sweeping routes: one boundary, not two.
    *
    * IT IS COMPUTED BEFORE THE FIRST BYTE IS READ, AND THAT IS LOAD-BEARING. This set is part of what
@@ -2721,7 +2731,7 @@ function readFindings(result, places) {
 // `node node_modules/@cosyte/script-utils/phi-scan.js [--allow-list <path>] [--staged | <path>...]`
 // runs this engine over the repository in the working directory with the house settings and no
 // caller script: exit codes 0 clean, 1 hits, 2 refuse; the whole repository as the one scan root;
-// the `--staged` route reading everything but Markdown (`exemptsMarkdown`); the allow-list at
+// both sweeping routes and `--staged` reading every file, Markdown included; the allow-list at
 // `scripts/phi-allow-list.txt` and the override log at `phi-scan-overrides.md`, the engine's
 // defaults; and what the repository leaves out, in `scripts/phi-scan.exclude`. `--allow-list
 // <path>` names another allow list in place of the repository's (see `runPhiScanCli`).
@@ -2886,7 +2896,7 @@ export function runPhiScanCli(argv) {
     return runPhiScan({
       exitCodes: CLI_EXIT_CODES,
       scanRoots: ["."],
-      isStagedReadable: exemptsMarkdown,
+      isStagedReadable: readsEveryFile,
       excludedPaths,
       repoRoot,
       argv: option.argv,

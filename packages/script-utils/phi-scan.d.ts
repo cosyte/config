@@ -285,8 +285,7 @@ export interface PhiScanConfig {
    * STARVED ROOTS. That is what closes the class the paragraph above used to end with: a root that
    * contributes nothing WITHOUT SAYING SO. All three of the known members are in it - a missing
    * root, an UNREADABLE root (reported the same way a missing one is), and a root whose every file
-   * the read filter drops, which is what a `.md` file root does under the default
-   * `isWalkReadable`. A root is a scope decision, and a scope decision that silently selected
+   * the read filter drops, which is what a `.md` file root does under `exemptsMarkdown`. A root is a scope decision, and a scope decision that silently selected
    * nothing is the sweep reporting on a corpus it never had.
    *
    * THE INDEX HALF NEVER CREDITS A ROOT. A root that is missing or empty on disk is starved even
@@ -332,11 +331,12 @@ export interface PhiScanConfig {
   excludedPaths?: ReadonlySet<string>;
 
   /**
-   * AXIS 2, the READ half of scope for the two SWEEPING routes. Defaults to the shared Markdown
-   * exemption, and the default is the point: moving that boundary is then one change here rather
-   * than one edit per repo.
+   * AXIS 2, the READ half of scope for the two SWEEPING routes. Defaults to reading every file,
+   * Markdown included, and the default is the point: moving that boundary is one change here rather
+   * than one edit per repo. It used to default to `exemptsMarkdown`, which kept every tracked `.md`
+   * out of both sweeping routes.
    *
-   * @default exemptsMarkdown
+   * @default () => true
    */
   isWalkReadable?: (relPath: string) => boolean;
 
@@ -397,11 +397,10 @@ export interface PhiScanConfig {
 export declare function runPhiScan(config: PhiScanConfig): number;
 
 /**
- * The shared Markdown read-exemption, and the default value of `isWalkReadable`.
- *
- * Markdown is documentation rather than fixture data and may legitimately describe a violator value.
- * The consequence, stated because it is route-dependent rather than file-dependent: a tracked `.md`
- * is read by NEITHER sweeping route, while a `.md` named explicitly on argv IS scanned.
+ * A read filter that leaves Markdown out, for a caller that passes it as `isWalkReadable` or
+ * `isStagedReadable`. It is no longer the default: as the default it kept every tracked `.md`,
+ * `README.md` and `CHANGELOG.md` among them, out of both sweeping routes, while a `.md` named on
+ * argv was scanned.
  */
 export declare function exemptsMarkdown(relPath: string): boolean;
 
@@ -420,8 +419,8 @@ export declare function readPhiExclusions(
 
 /**
  * The command-line form: the engine over the repository in the working directory, with exit codes
- * 0 clean, 1 hits, 2 refuse, the whole repository as the scan root, the `--staged` route reading
- * everything but Markdown, and `scripts/phi-scan.exclude`. The cross-cutting floor only: a
+ * 0 clean, 1 hits, 2 refuse, the whole repository as the scan root, every route reading every file,
+ * Markdown included, and `scripts/phi-scan.exclude`. The cross-cutting floor only: a
  * repository that needs field-level detectors keeps a caller passing `detectors` or `detect`.
  * `--allow-list <path>` names the allow list to use instead of `scripts/phi-allow-list.txt`
  * (resolved against the working directory, replacing the repository's list); a path that does not

@@ -61,7 +61,10 @@ top-level directory were read by neither route, and a tracked symbolic link outs
 reached by neither.
 
 So `all` mode considers every path the index carries. The two READ filters still apply on both
-sweeping routes, so the Markdown exemption and `excludedPaths` mean one thing rather than two.
+sweeping routes, so a caller's read filter and `excludedPaths` mean one thing rather than two.
+The shared default filter used to leave Markdown out; amended 2026-11-29, it reads every file,
+because a tracked `.md` (`README.md` and `CHANGELOG.md` ship in a package) was read by neither
+sweeping route.
 
 Amended 2026-11-29: a tracked file outside every root is also read from the working tree, when a
 regular file is there and no component of its path is a symbolic link, and the union then reads

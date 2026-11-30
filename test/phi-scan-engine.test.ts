@@ -156,18 +156,18 @@ describe("the configuration contract refuses to be inherited by accident", () =>
     ).toThrow(/isStagedReadable` is REQUIRED/);
   });
 
-  it("DEFAULTS the Markdown read exemption, so moving it is one change rather than thirteen", () => {
+  it("DEFAULTS to reading every file, Markdown included, so moving it is one change rather than thirteen", () => {
     // `isWalkReadable` is deliberately optional. A repo that does not set it inherits the shared
-    // exemption, which is what makes the `.md` boundary a one-line decision in this package rather
+    // default, which is what makes the `.md` boundary a one-line decision in this package rather
     // than an edit in every consumer. Pinned in both directions so the default cannot go vacuous.
     write("test/fixtures/notes.md", `ssn ${SSN}\n`);
     write("test/fixtures/data.txt", "nothing to see\n");
     commitAll();
-    expect(run().code).toBe(0);
+    const byDefault = run();
+    expect(byDefault.code).toBe(1);
+    expect(byDefault.out).toContain("test/fixtures/notes.md");
 
-    const strict = run({ isWalkReadable: () => true });
-    expect(strict.code).toBe(1);
-    expect(strict.out).toContain("test/fixtures/notes.md");
+    expect(run({ isWalkReadable: exemptsMarkdown }).code).toBe(0);
   });
 });
 

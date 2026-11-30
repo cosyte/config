@@ -93,8 +93,9 @@ if (runAsCli) process.exit(main(process.argv.slice(2)));
 That guard is what lets a test import the module for its exports without the CLI executing as a side
 effect, while the script still runs normally when invoked.
 
-The PHI scanner is the other half, on its own subpath. Its shared read filter is exported so a
-caller can compose with it rather than restate it:
+The PHI scanner is the other half, on its own subpath. By default it reads every file, Markdown
+included; a caller that chooses to leave Markdown out passes the exported filter rather than
+restating it:
 
 ```ts runnable
 import { exemptsMarkdown } from "@cosyte/script-utils/phi-scan";
@@ -229,7 +230,7 @@ The dash gate already did; the other three now do too:
   It selects a profile and nothing else; any other entry, a repeat, `node16-cjs` alone, or a
   `--profile` argument beside the file is refused at exit 1.
 - **PHI scan** runs the engine with the house settings: exit codes 0 clean, 1 hits, 2 refuse; the
-  whole repository as the scan root; `--staged` reading everything but Markdown; the allow-list at
+  whole repository as the scan root; every route reading every file, Markdown included; the allow-list at
   `scripts/phi-allow-list.txt` and the override log at `phi-scan-overrides.md`. Each line of
   `scripts/phi-scan.exclude` is one literal tracked path (`#` lines are comments); a directory, a
   pattern, a repeat or a path git does not track is refused at exit 2. `--allow-list <path>`,

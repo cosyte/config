@@ -374,8 +374,8 @@ describe("controls: the suite is exercising the emitted scanner, and it can stil
       'from "@cosyte/script-utils/phi-scan"',
       "const EXIT_CODES = { clean: 0, hits: 1, refuse: 2 } as const;",
       'const SCAN_ROOTS: readonly string[] = ["."];',
-      "function isStagedReadable(relPath: string): boolean {",
-      "return exemptsMarkdown(relPath);",
+      "function isStagedReadable(): boolean {",
+      "return true;",
       "process.exit(",
       "runPhiScan({",
     ]) {
@@ -528,10 +528,12 @@ describe("all mode refuses a non-regular entry under a scan root", () => {
     expect(indexOnly.out).toContain("a symbolic link");
   });
 
-  it("leaves the .md READ exemption alone: a regular .md file is still not read", () => {
+  it("reads a regular .md file like any other: Markdown is not left out", () => {
     resetToBaseline();
     writeFileSync(join(scaffold, "test", "fixtures", "notes.md"), "ssn 123-45-6789\n", "utf8");
-    expect(scan("scripts/phi-scan.ts").code).toBe(0);
+    const r = scan("scripts/phi-scan.ts");
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("HIT: test/fixtures/notes.md\n");
   });
 
   it("still scans, and still catches, an ordinary regular fixture", () => {
@@ -556,9 +558,9 @@ describe("--staged refuses a non-regular entry inside the caller's own staged sc
 
   it("AC-8: the --staged route refuses a non-regular entry its read filter declines, as `all` mode does", () => {
     // THE STAGED ROUTE AND THE SWEEP AGREE ABOUT A LINK, AND THEY USED TO DISAGREE. The staged
-    // route's non-regular refusal keyed on the caller's `isStagedReadable`, so this template's own
-    // `.md` exemption dropped a staged `src/notes.md` link: the pre-commit hook passed it at exit 0
-    // while `all` mode, which CI runs, refused the same entry. A link's name is no evidence about
+    // route's non-regular refusal keyed on the caller's `isStagedReadable`, so a `.md` exemption
+    // there dropped a staged `src/notes.md` link: the pre-commit hook passed it at exit 0 while
+    // `all` mode, which CI runs, refused the same entry. A link's name is no evidence about
     // what is on the other side of it, so the staged route now refuses it wherever it sits, as the
     // index route does. Recorded under N1 in
     // `documentation/decisions/0003-the-phi-scan-engine-gap-settlements.md`.
@@ -578,20 +580,26 @@ describe("--staged refuses a non-regular entry inside the caller's own staged sc
     expect(staged.out).toContain("src/notes.md (a symbolic link)");
     expect(staged.out).not.toContain(TARGET_TOKEN);
 
-    // THE DEFECT, REPRODUCED: keyed on the read filter again, the same staged link passes.
-    const readFilterKeyed = weakened(
-      "read-filter-staged-predicate.ts",
-      "            !this.cfg.excludedPaths.has(s.path) &&\n            !unmerged.includes(s) &&",
-      "            stagedReadable(s) &&\n            !unmerged.includes(s) &&",
-    );
+    // THE DEFECT, REPRODUCED: keyed on the read filter again, with a staged filter that leaves
+    // Markdown out, the same staged link passes.
+    const readFilterKeyed = weakenedAll("read-filter-staged-predicate.ts", [
+      [
+        "            !this.cfg.excludedPaths.has(s.path) &&\n            !unmerged.includes(s) &&",
+        "            stagedReadable(s) &&\n            !unmerged.includes(s) &&",
+      ],
+      [
+        "function isStagedReadable(): boolean {\n  return true;\n}",
+        'function isStagedReadable(relPath: string): boolean {\n  return !relPath.endsWith(".md");\n}',
+      ],
+    ]);
     expect(scan(readFilterKeyed, ["--staged"]).code).toBe(0);
 
-    // A staged REGULAR file is still read or not on the caller's own decision: a Markdown file
-    // the filter declines is not read on this route, so the refusal above is about the link.
+    // A staged REGULAR file at the same path is read, not refused: the refusal above is about
+    // the link.
     resetToBaseline();
     writeFileSync(join(scaffold, "src", "notes.md"), "ssn 123-45-6789\n", "utf8");
     git(["add", "src/notes.md"]);
-    expect(scan("scripts/phi-scan.ts", ["--staged"]).code).toBe(0);
+    expect(scan("scripts/phi-scan.ts", ["--staged"]).code).toBe(1);
   });
 
   it("--no-renames is load-bearing: a plain `git mv` of a link into the corpus is refused", () => {
@@ -1061,11 +1069,10 @@ describe("a target enumerated but never read refuses, in every mode", () => {
   });
 
   it("leaves the read filters alone: a skipped file is not an unread target", () => {
-    // Enumeration is the run's own declaration of what it will read. A `.md`
-    // file the walk skips, and a gitignored entry, are never enumerated, so the
-    // rule must not fire on them. Without this the gate reds on every repo.
+    // Enumeration is the run's own declaration of what it will read. A
+    // gitignored entry is never enumerated, so the rule must not fire on it.
+    // Without this the gate reds on every repo.
     resetToBaseline();
-    writeFileSync(join(scaffold, "test", "fixtures", "notes.md"), "ssn 123-45-6789\n", "utf8");
     writeFileSync(join(scaffold, ".gitignore"), "test/fixtures/ignored.txt\n", { flag: "a" });
     writeFileSync(join(scaffold, "test", "fixtures", "ignored.txt"), "ssn 123-45-6789\n", "utf8");
     const r = scan("scripts/phi-scan.ts");
@@ -1385,15 +1392,15 @@ describe("all mode reads the bytes git carries as a UNION with the walk", () => 
     rmSync(outside, { recursive: true, force: true });
   });
 
-  it("leaves AXIS 2 alone: a TRACKED .md is still read by neither sweeping route", () => {
+  it("AXIS 2: a TRACKED .md is read by the sweep, as every other tracked file is", () => {
     // The union inherits the walk's read filter rather than getting a wider one
-    // of its own. One boundary, not two: moving it is a roots-and-exclusions
-    // decision, taken deliberately, not a side effect of widening the sweep.
+    // of its own. One boundary, not two, and that boundary now reads Markdown:
+    // a tracked `.md` used to be read by neither sweeping route.
     resetToBaseline();
     commitFile("test/fixtures/notes.md", "ssn 123-45-6789\n");
     const r = scan("scripts/phi-scan.ts");
-    expect(r.code, r.out).toBe(0);
-    expect(r.out).toContain("OK: no hits");
+    expect(r.code, r.out).toBe(1);
+    expect(r.out).toContain("HIT: test/fixtures/notes.md\n");
   });
 
   it("THE COMPLETENESS RULE COVERS THE UNION: a bypass on a tracked-but-absent path refuses", () => {
