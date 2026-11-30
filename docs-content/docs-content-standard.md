@@ -8,11 +8,11 @@ description: "How every Cosyte library's documentation is laid out and checked: 
 This page is the decision record [`documentation/decisions/0006-the-docs-content-standard.md`](https://github.com/cosyte/config/blob/main/documentation/decisions/0006-the-docs-content-standard.md) in
 cosyte/config, written out for this site. The record is the source: a change is made there.
 
-- **Status:** Proposed (2026-11-10), for review before merge. Revised the same day from what the
-  pilot on `hl7` found (section 11). Revised on 2026-11-12 with the rules on what each kind of page
-  holds, from a Diataxis audit of every library's pages (section 12). Revised on 2026-11-12 again
-  with a page for each runnable example, under an Examples category (section 13). Revised on
-  2026-11-12 a third time with what an example may print (section 14).
+- **Status:** Accepted (2026-11-28), as the standard in force. Proposed 2026-11-10. Revised the same
+  day from what the pilot on `hl7` found (section 11). Revised on 2026-11-12 with the rules on what
+  each kind of page holds, from a Diataxis audit of every library's pages (section 12). Revised on
+  2026-11-12 again with a page for each runnable example, under an Examples category (section 13).
+  Revised on 2026-11-12 a third time with what an example may print (section 14).
 - **Scope:** the `docs-content/` folder of every `@cosyte/*` library: the pages docs.cosyte.com
   renders from each release's `docs-content.tar.gz`. It does not reach a package's README, which
   `scripts/readme-check.mjs` governs, except for what a sample may print (section 14), which holds
