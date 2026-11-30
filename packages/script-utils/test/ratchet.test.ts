@@ -403,7 +403,7 @@ describe("findExceptionComments", () => {
       "x(); // v8 ignore if -- trailing",
       "// Stryker disable next-line all : the spaced form",
       "// Stryker disable 4ll: not a mutator list",
-      "// Stryker disable all4: digits are not in a mutator name",
+      "// Stryker disable all4: Stryker reads the letters before the digit, and no reason",
       "// Stryker disable : no mutators",
     ].join("\n");
     expect(findExceptionComments(text)).toEqual([
@@ -435,6 +435,7 @@ describe("findExceptionComments", () => {
       { line: 13, tool: "mutation", directive: "disable all", reason: null },
       { line: 15, tool: "coverage", directive: "ignore if", reason: "trailing" },
       { line: 16, tool: "mutation", directive: "disable all", reason: "the spaced form" },
+      { line: 18, tool: "mutation", directive: "disable all", reason: null },
     ]);
   });
 
@@ -481,7 +482,7 @@ describe("findExceptionComments", () => {
       "a / b; // Stryker disable next-line ArithmeticOperator: after a division",
       "// Stryker disable next-line notAMutator, StringLiteral: the known name second",
       "// Stryker disable 4x, all: digits before the name",
-      "// Stryker disable all, 4x: digits after the name",
+      "// Stryker disable all, 4x: Stryker reads all, and no reason",
       "*// Stryker disable all: a block comment's inside, tight",
       "      * // Stryker disable all: a block comment's inside, indented",
       "a ** b; // Stryker disable next-line all: after a power",
@@ -489,6 +490,14 @@ describe("findExceptionComments", () => {
       "/*/ x // Stryker disable all: a block comment closed only later */",
       "/* a */// Stryker disable all: tight after a block comment",
       "/// Stryker disable all: a third slash",
+      "/* Stryker disable next-line all: a block comment */",
+      "/*Stryker disable StringLiteral*/ f();",
+      "x(); /* Stryker disable next-line Regex: after code, in a block comment */",
+      "/** Stryker disable all: a doc comment */",
+      "/* Stryker disable all: opened, and not closed on this line",
+      "/* a note */ /* Stryker disable next-line Regex: the second block comment */",
+      "/*  Stryker disable all: two spaces */",
+      "// Stryker disable  StringLiteral: two spaces before the list",
     ].join("\n");
     expect(findExceptionComments(text)).toEqual([
       { line: 10, tool: "mutation", directive: "disable all", reason: "after code" },
@@ -522,12 +531,39 @@ describe("findExceptionComments", () => {
         directive: "disable notAMutator, StringLiteral",
         reason: "the known name second",
       },
+      { line: 17, tool: "mutation", directive: "disable all", reason: null },
       { line: 20, tool: "mutation", directive: "disable all", reason: "after a power" },
       {
         line: 23,
         tool: "mutation",
         directive: "disable all",
         reason: "tight after a block comment",
+      },
+      { line: 25, tool: "mutation", directive: "disable all", reason: "a block comment" },
+      { line: 26, tool: "mutation", directive: "disable StringLiteral", reason: null },
+      {
+        line: 27,
+        tool: "mutation",
+        directive: "disable Regex",
+        reason: "after code, in a block comment",
+      },
+      {
+        line: 29,
+        tool: "mutation",
+        directive: "disable all",
+        reason: "opened, and not closed on this line",
+      },
+      {
+        line: 30,
+        tool: "mutation",
+        directive: "disable Regex",
+        reason: "the second block comment",
+      },
+      {
+        line: 32,
+        tool: "mutation",
+        directive: "disable StringLiteral",
+        reason: "two spaces before the list",
       },
     ]);
   });
