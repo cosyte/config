@@ -31,6 +31,22 @@ like any other, and its name is scanned as always. A boundary line the file no l
 refused, so a lost heading fails closed, and a file cannot be both left out whole and given a
 boundary.
 
+### One exempt place
+
+Frozen input that must keep a dash byte for byte (a captured fixture a test reads exactly) names the
+one occurrence it keeps, `test/fixtures/frozen-changeset.md exempt at line 14`. The file is read in
+full like any other, and exactly one occurrence on that line is set aside: a second one on the line,
+or one anywhere else in the file, fails as usual. The occurrence must be found where it is declared.
+If the scan sets nothing aside there, the run fails, because either the file changed and the entry
+has outlived it, or the scan cannot see a dash the file is known to hold. So each exempt place is
+also an on-disk proof that the scan read the file, and the OK line counts the places it found. A
+place is declared once, and a file left out whole cannot carry one.
+
+### What a hit says
+
+A hit names its place and nothing else: `path:line` for a tracked file, `LABEL:line` for text read
+with `--stdin`, and the path itself for a file name. The text of the matched line is never printed.
+
 ## The docs-content check: what each kind of page holds
 
 The check reads whether each page holds what its kind asks, the kind being the sidebar category the

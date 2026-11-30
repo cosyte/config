@@ -307,7 +307,9 @@ A repository narrows what is scanned, and only that, through `scripts/check-no-e
 an entry that matches no tracked path is refused. Nothing narrows what is matched: the em dash and
 the en dash, in every encoding, are fixed in the gate, and every tracked file's name is read too. A
 changelog's dated archive can be marked with a boundary line that reads it for the em dash alone or
-not at all. The file's grammar, the encodings and the boundary line are in
+not at all, and frozen input can keep one occurrence at an exempt place, `PATH exempt at line N`,
+which the scan must find there or it fails. The file's grammar, the encodings, the boundary line and
+the exempt place are in
 [the gate reference](https://github.com/cosyte/config/blob/main/documentation/script-utils-reference.md#the-em-dash-gate-what-is-scanned-and-what-is-matched).
 
 ### The README gate

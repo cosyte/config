@@ -689,6 +689,94 @@ describe("[brand] a declared CHANGELOG boundary", () => {
   });
 });
 
+describe("[brand] an exempt place: one occurrence on one line, required to be found", () => {
+  const EN = BANNED_FORMS.find((form) => form.name === "en dash, literal")!.text;
+  const EM = BANNED_FORMS.find((form) => form.name === "em dash, literal")!.text;
+
+  /** A repository with a frozen fixture whose line 3 quotes a range, and one declaration. */
+  function repoWith(fixture: string, declaration: string, extra: Record<string, string> = {}) {
+    return makeRepo({
+      "README.md": "clean\n",
+      "test/fixtures/frozen.md": fixture,
+      [DECLARATION]: `${declaration}\n`,
+      ...extra,
+    });
+  }
+
+  const FROZEN = `# Frozen\n\nsections 4${EN}6 as the spec writes it\n\nthe rest\n`;
+
+  it("sets aside the one occurrence on the declared line, and says so on OK", () => {
+    const run = runGate(repoWith(FROZEN, "test/fixtures/frozen.md exempt at line 3"));
+    expect(run.code, run.stderr).toBe(0);
+    expect(run.stdout.toString("utf8")).toContain(
+      "1 exempt place(s), each found where it is declared",
+    );
+  });
+
+  it("refuses a second occurrence on the declared line: the exemption covers one", () => {
+    const run = runGate(
+      repoWith(
+        `# Frozen\n\nsections 4${EN}6 and 7${EM}9\n`,
+        "test/fixtures/frozen.md exempt at line 3",
+      ),
+    );
+    expect(run.code).toBe(1);
+    expect(run.stderr).toMatch(/^test\/fixtures\/frozen\.md:3$/m);
+  });
+
+  it("refuses an occurrence anywhere else in the file, which is still read in full", () => {
+    const run = runGate(
+      repoWith(`${FROZEN}a later ${EN} edit\n`, "test/fixtures/frozen.md exempt at line 3"),
+    );
+    expect(run.code).toBe(1);
+    expect(run.stderr).toMatch(/^test\/fixtures\/frozen\.md:6$/m);
+    expect(run.stderr).not.toMatch(/^test\/fixtures\/frozen\.md:3$/m);
+  });
+
+  it("refuses when the scan does not find the occurrence: the entry is stale or the scan is blind", () => {
+    for (const fixture of ["# Frozen\n\nsections 4 to 6\n", `# Frozen\n\nnone\n\n4${EN}6\n`]) {
+      const run = runGate(repoWith(fixture, "test/fixtures/frozen.md exempt at line 3"));
+      expect(run.code, fixture).toBe(1);
+      expect(run.stderr, fixture).toContain(
+        "the exempt place test/fixtures/frozen.md:3 holds no em or en dash the scan found",
+      );
+    }
+  });
+
+  it("refuses an exemption it cannot honour, in every mode", () => {
+    const cases: { declaration: string; says: string }[] = [
+      { declaration: "NOTES.md exempt at line 3", says: "No tracked file is spelled" },
+      { declaration: "test/fixtures/ exempt at line 3", says: "names ONE tracked file" },
+      { declaration: "./test/fixtures/frozen.md exempt at line 3", says: "names ONE tracked file" },
+      { declaration: "test/fixtures/frozen.md exempt at line 40", says: "has 5 line(s)" },
+      {
+        declaration:
+          "test/fixtures/frozen.md exempt at line 3\ntest/fixtures/frozen.md exempt at line 3",
+        says: "already exempts that line",
+      },
+      {
+        declaration: "test/fixtures/frozen.md\ntest/fixtures/frozen.md exempt at line 3",
+        says: "both leaves out test/fixtures/frozen.md and exempts a place in it",
+      },
+    ];
+    for (const { declaration, says } of cases) {
+      for (const mode of EVERY_MODE) {
+        const run = runGate(repoWith(FROZEN, declaration), mode.args, GATE, mode.input);
+        expect(run.code, `${declaration} under ${mode.name}`).toBe(1);
+        expect(run.stderr, `${declaration} under ${mode.name}`).toContain(says);
+      }
+    }
+  }, 120_000);
+
+  it("reads a line number with leading zeros or a zero as a path, which is then stale", () => {
+    for (const line of ["0", "03", "three"]) {
+      const run = runGate(repoWith(FROZEN, `test/fixtures/frozen.md exempt at line ${line}`));
+      expect(run.code, line).toBe(1);
+      expect(run.stderr, line).toContain("stale entry");
+    }
+  });
+});
+
 describe("--help", () => {
   /** This run's environment with `CI` set as given, or removed. */
   function env(ci: string | undefined): NodeJS.ProcessEnv {
