@@ -146,7 +146,7 @@ jobs:
       - name: docs-content links, images and sidebar ids must resolve
         shell: bash
         env:
-          CHECKER_COMMIT: 398cd4ded647dddd9f2e220ceb042840f59e1426
+          CHECKER_COMMIT: 8c4385954cad27276f39241deb085b397e9cf837
           CHECKER_SHA256: aaad3490d4a1a6b8c90f27bb15bb727790e61b6c49197c3dd917d87ba8251bf4
         run: |
           set -euo pipefail

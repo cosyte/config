@@ -45,7 +45,7 @@ jobs:
   full-mutation:
     permissions:
       contents: read # required to resolve the reusable workflow (else contents:none is a startup failure)
-    uses: cosyte/.github/.github/workflows/weekly-mutation.yml@398cd4ded647dddd9f2e220ceb042840f59e1426 # workflows-2026-11-10-398cd4ded647
+    uses: cosyte/.github/.github/workflows/weekly-mutation.yml@8c4385954cad27276f39241deb085b397e9cf837 # workflows-2026-11-29-8c4385954cad
     with:
       # @cosyte/vitest-config and @cosyte/test-utils run from their own directories;
       # @cosyte/script-utils runs from the root, because most of its tests are in the root suite.

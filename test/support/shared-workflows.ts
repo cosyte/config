@@ -11,10 +11,10 @@ import { join } from "node:path";
  */
 
 /** The cosyte/.github commit whose shared title check requires a scope. */
-export const SCOPED_COMMIT = "398cd4ded647dddd9f2e220ceb042840f59e1426";
+export const SCOPED_COMMIT = "8c4385954cad27276f39241deb085b397e9cf837";
 
 /** The published reference that names SCOPED_COMMIT. */
-export const SCOPED_REFERENCE = "workflows-2026-11-10-398cd4ded647";
+export const SCOPED_REFERENCE = "workflows-2026-11-29-8c4385954cad";
 
 /** The pattern the shared workflow tests a title against, at SCOPED_COMMIT. */
 export const SCOPED_TITLE =
