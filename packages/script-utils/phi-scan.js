@@ -2589,6 +2589,7 @@ function readPinned(abs, pin) {
   if (typeof pin !== "object") {
     // A file the walk listed and could not `lstat` a moment later, or one no check was recorded
     // for. Its errno is reported as the read's, so a file that vanished reads as vanished.
+    /* v8 ignore next -- reached only when a file vanishes between its listing and its lstat */
     throw Object.assign(new Error("the file could not be checked before it was read"), {
       code: pin ?? "unchecked",
     });
