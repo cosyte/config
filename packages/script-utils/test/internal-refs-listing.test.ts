@@ -102,6 +102,7 @@ function run(config: Record<string, unknown>) {
       projectPrefixes: ["HL7"],
       standardsDesignations: ["HL7-V2"],
       accountedTarballFiles: [],
+      exitCodes: { clean: 0, hits: 1, refuse: 2 },
       repoRoot: root,
       write: { out: (s: string) => (out += s), err: (s: string) => (err += s) },
       ...config,
@@ -119,11 +120,11 @@ function reported(err: string): string[] {
   return [...err.matchAll(/^\[internal tracking row id\] ([^]*?):1: /gm)].map((m) => m[1] ?? "");
 }
 
-/** What git itself lists for these pathspecs, submodules aside. */
+/** What git lists for these pathspecs, without the two entries that hold no finding. */
 function listed(specs: string[]): string[] {
   return git("ls-files", "-z", "--", ...specs)
     .split("\0")
-    .filter((path) => path !== "" && path !== "vendor");
+    .filter((path) => path !== "" && path !== "vendor" && path !== "package.json");
 }
 
 describe("the gate reads the files git lists, with one listing", () => {
