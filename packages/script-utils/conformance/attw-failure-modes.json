@@ -13,7 +13,12 @@
     }
   },
   "corpora": {
-    "test-utils": "packages/test-utils/test/attw-gate.test.ts",
+    "test-utils": [
+      "packages/test-utils/test/attw-gate.test.ts",
+      "packages/test-utils/test/attw-gate-config.test.ts",
+      "packages/test-utils/test/attw-gate-fields.test.ts",
+      "packages/test-utils/test/attw-gate-net4.test.ts"
+    ],
     "scaffold": "test/attw-scaffold.test.ts",
     "shared": "packages/script-utils/test/attw-shared.test.ts",
     "hl7": "hl7/test/scripts/attw-gate.test.ts (NOT in this repository: recorded, and graded in hl7 by hl7's own half of this item)"

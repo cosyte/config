@@ -313,10 +313,15 @@ describe("the docs-content archive a release carries", () => {
 });
 
 describe("the workflows", () => {
-  it("check the pages and their links on every pull request, in the required verify job", () => {
+  it("check the pages and their links on every pull request, in verify or a job it needs", () => {
     const ci = read(".github/workflows/ci.yml");
-    const verify = ci.slice(ci.indexOf("  verify:"), ci.indexOf("\n  windows:"));
-    expect(verify).toContain("- run: node scripts/standards-pages.mjs --check");
+    const job = (name: string): string => {
+      const from = ci.slice(ci.indexOf(`\n  ${name}:\n`) + 1);
+      return from.slice(0, from.search(/\n {2}(?=\S)/));
+    };
+    const verify = job("verify");
+    expect(verify).toContain("    needs: [root-suite, package-suites]\n");
+    expect(job("root-suite")).toContain("- run: node scripts/standards-pages.mjs --check");
     expect(verify).toContain('node "${checker}" --repo .');
     expect(verify).toMatch(/CHECKER_SHA256: [0-9a-f]{64}\n/);
     expect(verify).toContain("sha256sum --check --strict");

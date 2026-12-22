@@ -797,7 +797,7 @@ pack at all, and the step died with `ENOENT: cosyte-test-utils-0.0.2.tgz`.
 `prepublishOnly` chain only ran on a version bump. It first fired on the `0.0.2` Version PR
 (2026-07-31).
 
-`attw` still runs where it belongs: `pnpm attw`, as its own step in `verify`. Coverage is unchanged.
+`attw` still runs where it belongs: `pnpm attw`, as its own step in `root-suite`, which `verify` needs. Coverage is unchanged.
 **Do not put a tool that packs, publishes, or installs back into a lifecycle script that publishing
 itself invokes, in a package of this repository.** The rule is this workspace's: a library's own
 `prepublishOnly` ends in `pnpm attw`, and its release has no `pnpm -r publish --dry-run` to trip it.
