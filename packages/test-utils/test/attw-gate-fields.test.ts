@@ -11,6 +11,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import {
   CANONICAL,
   counterfactual,
+  OFFLINE,
   root,
   run,
   runWrapper,
