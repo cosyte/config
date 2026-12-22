@@ -21,7 +21,7 @@
  */
 
 import { spawnSync } from "node:child_process";
-import {
+import fs, {
   chmodSync,
   existsSync,
   mkdirSync,
@@ -31,6 +31,7 @@ import {
   symlinkSync,
   writeFileSync,
 } from "node:fs";
+import { syncBuiltinESMExports } from "node:module";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -534,6 +535,60 @@ describe("AC-12: `all` mode considers every path the INDEX carries", () => {
     } finally {
       rmSync(elsewhere, { recursive: true, force: true });
     }
+  });
+
+  describe.runIf(process.platform !== "win32")("an entry that is not a regular file", () => {
+    // The identity check alone passes an entry whose device and inode are the ones the check saw.
+    // Which inode a filesystem hands out next is not a test's to choose, so the swap is made just
+    // before the engine's own `lstat` of the file: the pin is then the replacement's, as it is when
+    // the replacement takes over the removed file's inode. Everything read is the real filesystem.
+    function runSwapping(
+      rel: string,
+      replace: () => void,
+      argv?: string[],
+    ): ReturnType<typeof run> {
+      const real = fs.lstatSync;
+      let swapped = false;
+      fs.lstatSync = ((path: string, options?: { bigint?: boolean }) => {
+        // Only the pin's `lstat` asks for bigint: the file has passed every other check by then.
+        if (!swapped && path === abs(rel) && options?.bigint === true) {
+          swapped = true;
+          rmSync(abs(rel));
+          replace();
+        }
+        return real(path, options as never);
+      }) as typeof fs.lstatSync;
+      syncBuiltinESMExports();
+      try {
+        const r = run({ scanRoots: ["src"], ...(argv === undefined ? {} : { argv }) });
+        expect(swapped).toBe(true);
+        return r;
+      } finally {
+        fs.lstatSync = real;
+        syncBuiltinESMExports();
+      }
+    }
+
+    it.each([
+      ["a FIFO", (p: string) => expect(spawnSync("mkfifo", [p]).status).toBe(0)],
+      ["a directory", (p: string) => mkdirSync(p)],
+    ])("%s under the identity the check saw is refused, not read as empty", (_kind, make) => {
+      write("src/index.ts", "export const x = 1;\n");
+      write("src/other.ts", "export const y = 1;\n");
+      commitAll();
+      // What git carries is clean, so only the read of the disk can refuse.
+      for (const argv of [undefined, ["src/other.ts"]]) {
+        const r = runSwapping("src/other.ts", () => make(abs("src/other.ts")), argv);
+        expect(r.code, r.err).toBe(2);
+        expect(r.err).toContain(
+          "could not read src/other.ts: the file changed between the check and the read, so it was " +
+            "not read",
+        );
+        expect(r.out).toBe("");
+        rmSync(abs("src/other.ts"), { recursive: true });
+        write("src/other.ts", "export const y = 1;\n");
+      }
+    });
   });
 
   it("names every refused path outside the roots under one sentence, after the hits already found", () => {
