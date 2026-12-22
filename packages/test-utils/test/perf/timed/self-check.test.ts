@@ -101,16 +101,16 @@ describe("assertScalingGateFires: a real O(n²) parser at a real fixture size", 
   );
 
   it(
-    "on a slice of 72 inputs, a quadratic plant is red and a linear one is refused",
+    "on a slice of 200 inputs, a quadratic plant is red and a linear one is refused",
     () => {
       // The same fixture and the same slice rule, with the detector given something to find and then
       // nothing to find. If the self-check could pass the second it could not fail at all.
       const options: ScalingGateOptions<string, ParsedMessage> = {
-        name: "72 inputs",
+        name: "200 inputs",
         parse: parseMessage,
         weigh: weighSegments,
         count: { n: 1_000, generate: (i) => admitMessage(i) },
-        size: { inputs: 72, size: 500, generate: (i, size) => resultMessage(i, size) },
+        size: { inputs: 200, size: 500, generate: (i, size) => resultMessage(i, size) },
         report: () => undefined,
       };
 
@@ -122,13 +122,13 @@ describe("assertScalingGateFires: a real O(n²) parser at a real fixture size", 
         refused = error as Error & { operator?: string; actual?: number };
       }
       process.stderr.write(
-        `self-check: quadratic plant ${String(report.signal)} on ${String(report.inputs[0])} of 72 ` +
+        `self-check: quadratic plant ${String(report.signal)} on ${String(report.inputs[0])} of 200 ` +
           `inputs, base min ${String(Math.min(...report.samples.base))} ms; linear plant ` +
           `${String(refused?.actual)}, ${refused?.operator ?? "not refused"}\n`,
       );
 
       expect(report.signal).toBeGreaterThan(PERF_CONTRACT.RATIO_CEILING);
-      expect(report.inputs[0]).toBeLessThan(72);
+      expect(report.inputs[0]).toBeLessThan(200);
       expect(refused?.operator, refused?.message).toBe("perf-self-check");
       expect(refused?.message).toContain("does not clear");
     },

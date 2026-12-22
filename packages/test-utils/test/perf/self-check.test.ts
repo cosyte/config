@@ -367,13 +367,33 @@ describe("assertScalingGateFires: the slice the regressed parse is timed on", ()
       axis: "count",
     });
     expect(report.inputs).toEqual([72, 72 * PERF_CONTRACT.SCALE_STEP]);
-    expect(report.diagnostic).not.toContain("timed on the first");
+    expect(report.diagnostic).toContain(
+      "fixture: 72 input(s) vs 288, the sizes this package's real gate uses\n",
+    );
   });
 });
 
 describe("warmSlice", () => {
   const corpus = Array.from({ length: 40 }, (_v, i) => i);
   const weigh = (v: number): number => v;
+
+  /** `parse`, and the length of each slice it was run over, in order, repeats left out. */
+  function recordingSlices(parse: (i: number) => number) {
+    const passes: number[] = [];
+    const recorded = (i: number): number => {
+      if (i === 0) passes.push(0);
+      passes[passes.length - 1] = i + 1;
+      return parse(i);
+    };
+    return { recorded, slices: () => passes.filter((n, k) => n !== passes[k - 1]) };
+  }
+
+  it("goes from one input straight to the count its time estimates", () => {
+    const clock = installFakeClock();
+    const { recorded, slices } = recordingSlices(costingParse(clock, () => 5));
+    expect(warmSlice(corpus, recorded, weigh, 50).inputs).toBe(10);
+    expect(slices()).toEqual([1, 10]);
+  });
 
   it("is not cut short by a parse that is slow until it warms", () => {
     // From 100 ms, twice the target on its own, down to 5 as it warms.
@@ -400,17 +420,37 @@ describe("warmSlice", () => {
 
   it("doubles while a slice reads as no time", () => {
     const clock = installFakeClock();
-    // One input at 10 ms warms in 50 calls; the five reps after it read zero, so two come next.
+    // 10 ms an input. One input warms in 50 calls and its five reps read zero; two warm in 54, and
+    // their five reps read zero too. Four then take 40 ms, which estimates five.
     let calls = 0;
-    const cost = costingParse(clock, () => (calls++ >= 50 && calls <= 55 ? 0 : 10));
-    const perInput = [0, 0, 0, 0, 0];
-    const parse = (i: number): number => {
-      perInput[i] = (perInput[i] ?? 0) + 1;
-      return cost(i);
-    };
-    expect(warmSlice(corpus, parse, weigh, 50).inputs).toBe(5);
-    // The second input had a round of its own before the third was ever read.
-    expect(perInput[1]).toBeGreaterThan(perInput[2] ?? 0);
+    const zero = (call: number): boolean =>
+      (call >= 50 && call < 55) || (call >= 109 && call < 119);
+    const { recorded, slices } = recordingSlices(
+      costingParse(clock, () => (zero(calls++) ? 0 : 10)),
+    );
+    expect(warmSlice(corpus, recorded, weigh, 50).inputs).toBe(5);
+    expect(slices()).toEqual([1, 2, 4, 5]);
+  });
+
+  it("grows past an estimate that floating point rounds down to the current count", () => {
+    // Target 7.3 ms. One input reads 0.171875 ms, which estimates 43. The fastest rep over 43 reads
+    // 7.299999999999999 ms, and ceil(43 * 7.3 / 7.299999999999999) is 43 itself: without the floor
+    // of one more input the slice would not grow and the loop need never end.
+    expect(Math.ceil((43 * 7.3) / 7.299999999999999)).toBe(43);
+    const clock = installFakeClock(-1_000_000);
+    // Input 42 ends a pass over 43. At 10 ms a pass those warm in 50; then come the five reps. The
+    // first ends with the clock at exactly 0, so the second is read without rounding.
+    let passes = 0;
+    const parse = costingParse(clock, (i: number) => {
+      if (i === 0 && passes === 0) return 0.171875;
+      if (i !== 42) return 0;
+      passes++;
+      if (passes <= 50) return 10;
+      if (passes === 51) return -clock.now();
+      return passes === 52 ? 7.299999999999999 : 8;
+    });
+    const many = Array.from({ length: 60 }, (_v, i) => i);
+    expect(warmSlice(many, parse, weigh, 7.3).inputs).toBe(44);
   });
 
   it("returns a corpus of one input after its warmup, timing nothing more", () => {
