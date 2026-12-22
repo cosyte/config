@@ -430,6 +430,16 @@ repetition lifts a phase over the floor but not a signal over the ceiling: a rea
 climbs only with the size of each input, so `assertScalingGateFires` still fails a size axis too
 small to show one.
 
+#### What the self-check costs
+
+The regressed parse is slow on purpose, so on the size axis the self-check times it on a slice of
+the inputs: the first ones that together take 50 ms once warm, chosen by measuring them, and the same
+number on the scaled phase. The sizes, the five reps, the warmup, the floor and the ceiling are the
+gate's own, and the clean parse is still checked over every input on both axes. How many inputs an
+axis holds sets how long a phase takes, not its ratio, provided the inputs are alike apart from their
+index. The report's `inputs` and a line of the diagnostic say how many were timed. A self-check on
+the count axis times them all, since their number is what that axis scales.
+
 #### What it will not tell you: read this before quoting it
 
 1. **It does not detect constant-factor regressions.** A 10% slowdown passes, and always will. From

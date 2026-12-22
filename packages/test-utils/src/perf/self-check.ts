@@ -44,6 +44,15 @@
  * The signal side is still measured on the injection's axis alone; it is only the *precondition*
  * that has to cover everything the gate will assert.
  *
+ * **On the size axis the regressed parse runs over a slice of the inputs, not all of them.** The
+ * signal there is a property of each input's length, and the inputs of an axis are alike, so running
+ * more of them lengthens a phase without moving its ratio. A corpus sized to keep the *fast* parse
+ * over the floor is far more than the slow one needs: one took 1.7 s a base pass and 27 s a scaled
+ * one. The slice is the first inputs that together take {@link SLICE_TARGET_MS} once warm, chosen by
+ * measuring them, and the scaled phase runs the same number. The sizes, the repetitions, the warmup
+ * rule, the floor and the ceiling are the gate's own, and the clean precondition still runs over
+ * every input. The count axis is never sliced: there the number of inputs *is* the size under test.
+ *
  * @packageDocumentation
  */
 
@@ -60,6 +69,7 @@ import {
   timePhase,
   toStderr,
   warmUp,
+  type WarmupReport,
 } from "./measure.js";
 import {
   buildAxisBaseCorpus,
@@ -73,6 +83,47 @@ import {
   type PerfAxis,
   type ScalingGateOptions,
 } from "./scaling-gate.js";
+
+/**
+ * How long the regressed base phase must take, in milliseconds, before the self-check stops adding
+ * inputs to it: **50**, the contract's own `WARMUP_BATCH_MS`, the duration it already calls long
+ * enough for per-pass jitter to average out, and over twelve times `MIN_PHASE_MS`.
+ *
+ * @internal
+ */
+export const SLICE_TARGET_MS = PERF_CONTRACT.WARMUP_BATCH_MS;
+
+/**
+ * Warm the regressed parse on the first inputs of `corpus`, and find how many of them make a base
+ * phase of at least `targetMs`.
+ *
+ * Chosen by measured work, never a fixed count: inputs cost from microseconds to hundreds of
+ * milliseconds across packages, and the same input twice as much on one runner as on another. Each
+ * round warms the slice with the gate's own rule before it times it, because a cold parse reads
+ * several times slower and would stop the slice short, and takes the `min` of the usual reps, so one
+ * stall cannot do so either. It then grows the slice to the estimate, by at least one input. A
+ * corpus that never reaches the target is used whole. The warmup returned is the one run on the
+ * inputs returned.
+ *
+ * @internal
+ */
+export function warmSlice<TInput, TResult>(
+  corpus: readonly TInput[],
+  parse: (input: TInput) => TResult,
+  weigh: (result: TResult) => number,
+  targetMs: number,
+): { inputs: number; warmup: WarmupReport } {
+  let inputs = 1;
+  for (;;) {
+    const slice = corpus.slice(0, inputs);
+    const warmup = warmUp(slice, parse, weigh);
+    if (inputs >= corpus.length) return { inputs: corpus.length, warmup };
+    const min = minOf(timePhase(slice, parse, weigh));
+    if (min >= targetMs) return { inputs, warmup };
+    const estimate = min > 0 ? Math.ceil((inputs * targetMs) / min) : inputs * 2;
+    inputs = Math.min(corpus.length, Math.max(inputs + 1, estimate));
+  }
+}
 
 /**
  * The deliberately-regressed parse, and how to prove it is a regression rather than a different
@@ -109,7 +160,10 @@ export interface ScalingSelfCheckReport {
   readonly axis: PerfAxis;
   /** The base phase's size knob (`null` on the count axis), and the scaled phase's. */
   readonly baseSize: number | null;
-  /** Inputs per phase, base then scaled. */
+  /**
+   * Inputs per phase, base then scaled, as the regressed parse was timed. On the size axis this is
+   * the slice the self-check chose, which may be fewer than the gate's own `size.inputs`.
+   */
   readonly inputs: readonly [number, number];
   /** `min(scaled)/min(base)` for the **regressed** parse: the signal. */
   readonly signal: number;
@@ -168,7 +222,8 @@ function fail(message: string, extra?: { actual: number; expected: string }): ne
 /**
  * Prove this package's gate can fail: run the injected regression through the same warmup, the same
  * fixed phase order and the same estimator as the real gate, at the **same fixture sizes**, and
- * assert the resulting ratio clears `RATIO_CEILING`.
+ * assert the resulting ratio clears `RATIO_CEILING`. On the size axis the regressed parse is timed on
+ * as many of the inputs as make a steady base phase, not on all of them.
  *
  * It proves two things, in this order:
  *
@@ -235,17 +290,18 @@ export function assertScalingGateFires<TInput, TResult>(
   // A phase under the floor at one pass is always sized before it fails, so a failure names a count.
   const atPasses = (passes: number): string => ` even at ${String(passes)} passes per rep`;
 
-  const { base, scaled, baseSize, scaledSize } = buildAxisCorpora(axis, options);
+  const corpora = buildAxisCorpora(axis, options);
+  const { baseSize, scaledSize } = corpora;
   const label = `[@cosyte/test-utils/perf] ${options.name}: self-check on the ${axis} axis`;
   const fixture =
-    `${String(base.length)} input(s)` +
+    `${String(corpora.base.length)} input(s)` +
     (baseSize === null
-      ? ` vs ${String(scaled.length)}`
+      ? ` vs ${String(corpora.scaled.length)}`
       : ` @ size ${String(baseSize)} vs ${String(scaledSize)}`);
 
   // A "regression" that computes something different is not a regression. Check one input from
   // each phase: the scaled one matters most, since a length-dependent bug hides at small sizes.
-  for (const corpus of [base, scaled]) {
+  for (const corpus of [corpora.base, corpora.scaled]) {
     const input = corpus[0];
     if (input === undefined) fail(`${label}: the ${axis}-axis corpus is empty.`);
     if (!equals(regressedParse(input), options.parse(input))) {
@@ -327,7 +383,19 @@ export function assertScalingGateFires<TInput, TResult>(
     size: cleanPassesByAxis.get("size") ?? 1,
   };
 
-  const warmup = warmUp(base, regressedParse, weigh);
+  // The size axis's signal does not depend on how many inputs carry it, so time only as many as a
+  // steady phase needs. The count axis's does: its input count is the size it scales.
+  let { base, scaled } = corpora;
+  let warmup: WarmupReport;
+  if (axis === "size") {
+    const target = Math.max(SLICE_TARGET_MS, targetMs ?? 0);
+    const slice = warmSlice(base, regressedParse, weigh, target);
+    warmup = slice.warmup;
+    base = base.slice(0, slice.inputs);
+    scaled = scaled.slice(0, slice.inputs);
+  } else {
+    warmup = warmUp(base, regressedParse, weigh);
+  }
   const sinkBefore = perfSink.value;
   const timed = timeAxis(base, scaled, regressedParse, weigh, targetMs);
   const { passes } = timed;
@@ -369,7 +437,10 @@ export function assertScalingGateFires<TInput, TResult>(
   const lines = [
     `${label}: signal ${String(round4(signal))} vs RATIO_CEILING ` +
       `${String(PERF_CONTRACT.RATIO_CEILING)} (margin ${String(verdict.margin)}x)`,
-    `  fixture: ${fixture}, the sizes this package's real gate uses`,
+    `  fixture: ${fixture}, the sizes this package's real gate uses` +
+      (base.length < corpora.base.length
+        ? `; the regressed parse timed on the first ${String(base.length)}`
+        : ""),
     `  base:    min ${String(round4(baseMin))} ms | median ${String(round4(medianOf(baseSamples)))} ms | ` +
       `samples [${baseSamples.map(round4).join(", ")}]`,
     `  scaled:  min ${String(round4(scaledMin))} ms | median ${String(round4(medianOf(scaledSamples)))} ms | ` +

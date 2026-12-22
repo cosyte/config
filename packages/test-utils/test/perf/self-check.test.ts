@@ -18,6 +18,7 @@ import {
   assertScalingGateFires,
   type ScalingGateOptions,
 } from "../../src/perf/index.js";
+import { SLICE_TARGET_MS, warmSlice } from "../../src/perf/self-check.js";
 import { costingParse, installFakeClock, type FakeClock } from "./_clock.js";
 
 interface Costed {
@@ -260,5 +261,166 @@ describe("assertScalingGateFires: the count axis", () => {
     expect(report.signal).toBe(14.6667);
     expect(report.cleanBaseMinMs.count).toBeGreaterThanOrEqual(PERF_CONTRACT.MIN_PHASE_MS);
     expect(report.cleanBaseMinMs.size).toBeGreaterThanOrEqual(PERF_CONTRACT.MIN_PHASE_MS);
+  });
+});
+
+describe("assertScalingGateFires: the slice the regressed parse is timed on", () => {
+  /** `inputs` inputs at size 10 or 40, the regressed parse costing `baseMs` and `baseMs * ratio`. */
+  function sliced(
+    clock: FakeClock,
+    inputs: number,
+    baseMs: number,
+    ratio: number,
+    selfSize?: { readonly targetMs: number },
+  ) {
+    const seen = { base: new Set<number>(), scaled: new Set<number>() };
+    const lines: string[] = [];
+    const opts: ScalingGateOptions<Costed, number> = {
+      ...fixture(clock, { inputs, size: 10, cleanPerUnit: 0.5 }, lines),
+      ...(selfSize === undefined ? {} : { selfSize }),
+    };
+    const regressedParse = costingParse(clock, (input: Costed) => {
+      (input.size === 10 ? seen.base : seen.scaled).add(input.i);
+      return input.size === 10 ? baseMs : baseMs * ratio;
+    });
+    return { opts, seen, injection: { regressedParse, equals: () => true } };
+  }
+
+  it("times the first inputs that reach the target, the same ones on both phases", () => {
+    const clock = installFakeClock();
+    // 8 ms an input: 7 of the 72 are the fewest that take 50 ms.
+    const { opts, seen, injection } = sliced(clock, 72, 8, 12);
+    const report = assertScalingGateFires(opts, injection);
+
+    expect(SLICE_TARGET_MS).toBe(50);
+    expect(report.inputs).toEqual([7, 7]);
+    expect(report.samples.base).toEqual(Array.from({ length: PERF_CONTRACT.REPS }, () => 56));
+    expect(report.samples.scaled).toEqual(Array.from({ length: PERF_CONTRACT.REPS }, () => 672));
+    expect([...seen.base]).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect([...seen.scaled]).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    // The size is the gate's own, and the diagnostic says what was left out.
+    expect(report.baseSize).toBe(10);
+    expect(report.diagnostic).toContain(
+      "fixture: 72 input(s) @ size 10 vs 40, the sizes this package's real gate uses; " +
+        "the regressed parse timed on the first 7\n",
+    );
+  });
+
+  it("chooses by measured work: a slower parse needs fewer inputs", () => {
+    const clock = installFakeClock();
+    const slow = sliced(clock, 72, 60, 12);
+    expect(assertScalingGateFires(slow.opts, slow.injection).inputs).toEqual([1, 1]);
+    const fast = sliced(clock, 72, 1, 12);
+    expect(assertScalingGateFires(fast.opts, fast.injection).inputs).toEqual([50, 50]);
+  });
+
+  it("times every input when they do not reach the target together", () => {
+    const clock = installFakeClock();
+    const { opts, injection } = sliced(clock, 4, 8, 12);
+    const report = assertScalingGateFires(opts, injection);
+    expect(report.inputs).toEqual([4, 4]);
+    expect(report.diagnostic).toContain("the sizes this package's real gate uses\n");
+  });
+
+  it("reaches the caller's own target when that is the higher one", () => {
+    const clock = installFakeClock();
+    const { opts, injection } = sliced(clock, 72, 8, 12, { targetMs: 100 });
+    const report = assertScalingGateFires(opts, injection);
+    expect(report.inputs).toEqual([13, 13]);
+    expect(report.passes).toBe(1);
+  });
+
+  it("still times the clean precondition over every input", () => {
+    const clock = installFakeClock();
+    const { opts, injection } = sliced(clock, 72, 8, 12);
+    // 72 inputs at 5 ms each, on both axes.
+    expect(assertScalingGateFires(opts, injection).cleanBaseMinMs).toEqual({
+      count: 360,
+      size: 360,
+    });
+  });
+
+  it.each([4, 6.649, PERF_CONTRACT.RATIO_CEILING])(
+    "still FAILS on a slice when the regression reads %d",
+    (ratio) => {
+      const clock = installFakeClock();
+      const { opts, injection } = sliced(clock, 72, 8, ratio);
+      expect(() => assertScalingGateFires(opts, injection)).toThrow(/does not clear/);
+    },
+  );
+
+  it("FAILS when both phases receive the same workload", () => {
+    // A generator that ignores its size, or a scaled phase built from the base corpus.
+    const clock = installFakeClock();
+    const { opts, injection } = sliced(clock, 72, 8, 12);
+    const flat = { ...opts, size: { ...opts.size, generate: (i: number) => ({ i, size: 10 }) } };
+    expect(() => assertScalingGateFires(flat, injection)).toThrow(/does not clear/);
+  });
+
+  it("never slices the count axis, where the number of inputs is the size under test", () => {
+    const clock = installFakeClock();
+    const opts = fixture(clock, { inputs: 72, size: 10, cleanPerUnit: 0.2 }, []);
+    const report = assertScalingGateFires(opts, {
+      regressedParse: costingParse(clock, (input: Costed) => 10 + input.i),
+      equals: () => true,
+      axis: "count",
+    });
+    expect(report.inputs).toEqual([72, 72 * PERF_CONTRACT.SCALE_STEP]);
+    expect(report.diagnostic).not.toContain("timed on the first");
+  });
+});
+
+describe("warmSlice", () => {
+  const corpus = Array.from({ length: 40 }, (_v, i) => i);
+  const weigh = (v: number): number => v;
+
+  it("is not cut short by a parse that is slow until it warms", () => {
+    // From 100 ms, twice the target on its own, down to 5 as it warms.
+    const clock = installFakeClock();
+    let calls = 0;
+    const parse = costingParse(clock, () => Math.max(5, 100 * 0.9 ** calls++));
+    expect(warmSlice(corpus, parse, weigh, 50).inputs).toBe(10);
+  });
+
+  it("is not cut short by a stall in one rep", () => {
+    const clock = installFakeClock();
+    // Warm at 5 ms in 100 calls, then one stalled rep of the five.
+    let calls = 0;
+    const parse = costingParse(clock, () => (calls++ === 101 ? 500 : 5));
+    expect(warmSlice(corpus, parse, weigh, 50).inputs).toBe(10);
+  });
+
+  it("grows until a rep reaches the target when later inputs are cheaper", () => {
+    const clock = installFakeClock();
+    const parse = costingParse(clock, (i: number) => (i === 0 ? 40 : 1));
+    // The first input alone estimates 2; 2 take 41 ms, and the estimate moves by one or more a round.
+    expect(warmSlice(corpus, parse, weigh, 50).inputs).toBe(11);
+  });
+
+  it("doubles while a slice reads as no time", () => {
+    const clock = installFakeClock();
+    // One input at 10 ms warms in 50 calls; the five reps after it read zero, so two come next.
+    let calls = 0;
+    const cost = costingParse(clock, () => (calls++ >= 50 && calls <= 55 ? 0 : 10));
+    const perInput = [0, 0, 0, 0, 0];
+    const parse = (i: number): number => {
+      perInput[i] = (perInput[i] ?? 0) + 1;
+      return cost(i);
+    };
+    expect(warmSlice(corpus, parse, weigh, 50).inputs).toBe(5);
+    // The second input had a round of its own before the third was ever read.
+    expect(perInput[1]).toBeGreaterThan(perInput[2] ?? 0);
+  });
+
+  it("returns a corpus of one input after its warmup, timing nothing more", () => {
+    const clock = installFakeClock();
+    let calls = 0;
+    const parse = costingParse(clock, () => {
+      calls++;
+      return 10;
+    });
+    const { inputs, warmup } = warmSlice([7], parse, weigh, 50);
+    expect(inputs).toBe(1);
+    expect(calls).toBe(warmup.passes);
   });
 });
