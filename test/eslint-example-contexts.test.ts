@@ -46,6 +46,22 @@ const SOURCE = [
   "",
 ].join("\n");
 
+/** `@internal` starting its own line, in a comment of one line and of several, and not doing so. */
+const INTERNAL_SOURCE = [
+  "/** @internal */",
+  "export function own(): void {}",
+  "",
+  "/**",
+  " * A function.",
+  " * @internal",
+  " */",
+  "export function below(): void {}",
+  "",
+  "/** A function. @internal */",
+  "export function trailing(): void {}",
+  "",
+].join("\n");
+
 /** The 1-based line of a doc comment in `SOURCE`, where the rule reports a missing `@example`. */
 function lineOf(comment: string): number {
   return SOURCE.split("\n").indexOf(comment) + 1;
@@ -57,6 +73,7 @@ type Options = { contexts?: string[]; exemptedBy?: string[] };
 interface LintMessage {
   ruleId: string | null;
   line: number;
+  message: string;
 }
 
 interface EslintInstance {
@@ -83,6 +100,7 @@ beforeAll(async () => {
   );
   mkdirSync(join(root, "src"));
   writeFileSync(join(root, "src", "exports.ts"), SOURCE);
+  writeFileSync(join(root, "src", "internal.ts"), INTERNAL_SOURCE);
   // ESLint is the package's peer, installed beside it rather than at this workspace's root.
   const fromPackage = createRequire(join(import.meta.dirname, "..", "packages/eslint-config/x.js"));
   const eslint = (await import(pathToFileURL(fromPackage.resolve("eslint")).href)) as {
@@ -149,4 +167,22 @@ describe("@cosyte/eslint-config: jsdoc/require-example", () => {
     }
     expect(silent).toEqual([]);
   }, 120_000);
+
+  it("says that @internal must start its own line, and exempts it only there", async () => {
+    const eslint = new ESLint({
+      cwd: root,
+      overrideConfigFile: true,
+      overrideConfig: cosyteEslint(root),
+    });
+    const [result] = await eslint.lintFiles(["src/internal.ts"]);
+    const found = (result?.messages ?? []).filter((m) => m.ruleId === RULE);
+    expect(found.map(({ line, message }) => ({ line, message }))).toEqual([
+      {
+        line: INTERNAL_SOURCE.split("\n").indexOf("/** A function. @internal */") + 1,
+        message:
+          "Missing JSDoc @example declaration. An @internal tag exempts an export only when the " +
+          "tag starts its own line in the doc comment.",
+      },
+    ]);
+  }, 60_000);
 });

@@ -22,7 +22,8 @@ pnpm test
 ## The gate
 
 Run these from the repository root, in this order, after `git add`: the dash gate reads only tracked
-files. CI runs them on Node.js 22 and 24.
+files. CI runs them on Node.js 22 and 24, split over three jobs: `root-suite` and `package-suites`
+side by side, then `verify`, which fails unless both succeeded.
 
 ```sh
 node scripts/changeset-guard.mjs
