@@ -166,8 +166,18 @@ describe("Dependabot", () => {
       expect(block).toMatch(/\n {4}groups:\n/);
     }
     // Every group takes minor and patch updates only, so a major arrives in a pull request of its
-    // own rather than bundled with safe bumps.
-    const groups = text.split(/\n {6}(?=[a-z-]+:\n)/).slice(1);
+    // own rather than bundled with safe bumps. The one exception holds majors and nothing else:
+    // the StrykerJS packages, whose test runner requires the exact version of its core.
+    const all = text.split(/\n {6}(?=[a-z-]+:\n)/).slice(1);
+    const majors = all.filter((group) => /^[a-z-]+-major:\n/.test(group));
+    expect(majors.length).toBe(1);
+    expect(majors[0]).toMatch(
+      /^stryker-major:\n\s+patterns:\n\s+- "@stryker-mutator\/\*"\n\s+update-types:\n\s+- major(?:\n|$)/,
+    );
+    expect(majors[0]).not.toMatch(/- (?:minor|patch)/);
+    // Several majors can be open at once, so the npm limit leaves room for the groups.
+    expect(blocks[0]).toMatch(/\n {4}open-pull-requests-limit: 10\n/);
+    const groups = all.filter((group) => !majors.includes(group));
     expect(groups.length).toBe(3);
     for (const group of groups) {
       expect(group, group).toMatch(/update-types:\n\s+- minor\n\s+- patch(?:\n|$)/);
