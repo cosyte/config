@@ -1409,17 +1409,13 @@ const SIMPLE_EXCLUDE = /^(?::\(exclude\)|:[!^](?=[A-Za-z0-9.]))/;
  * stops at a slash.
  *
  * @param {string} spec
- * @returns {{ exclude: boolean, pattern: string, test: (path: string) => boolean } | null}
+ * @returns {{ exclude: boolean, test: (path: string) => boolean } | null}
  */
 function readPathspec(spec) {
   const glob = SIMPLE_GLOB.exec(spec);
   if (glob !== null) {
     const fits = new RegExp(`^${glob[1]}/(?:.*/)?[^/]*\\.${glob[2]}$`, "s");
-    return {
-      exclude: false,
-      pattern: spec.slice(":(glob)".length),
-      test: (path) => fits.test(path),
-    };
+    return { exclude: false, test: (path) => fits.test(path) };
   }
   const pattern = spec.replace(SIMPLE_EXCLUDE, "");
   if (!SIMPLE_PATTERN.test(pattern)) return null;
@@ -1427,7 +1423,6 @@ function readPathspec(spec) {
   const fits = new RegExp(`^${escaped}$`, "s");
   return {
     exclude: pattern !== spec,
-    pattern,
     test: (path) => path === pattern || path.startsWith(`${pattern}/`) || fits.test(path),
   };
 }
@@ -1440,8 +1435,8 @@ function readPathspec(spec) {
  * the gate costs on Windows. The whole index is listed once and the pathspecs are read here.
  *
  * GIT STAYS THE AUTHORITY ON WHAT A PATHSPEC MEANS. A question is answered here only when every
- * pathspec in it is one {@link readPathspec} reads exactly as git does. Any other, one that points
- * inside a submodule (which git refuses), and every question after a failed listing goes to git.
+ * pathspec in it is one {@link readPathspec} reads exactly as git does. Any other, and every question
+ * after a failed listing, goes to git.
  *
  * @param {string} root - Repository top level.
  * @returns {(paths: string[]) => { mode: string, path: string }[] | null}
@@ -1449,16 +1444,9 @@ function readPathspec(spec) {
 function trackedIndex(root) {
   const all = trackedEntriesUnder(root, []);
   if (all === null) return (paths) => trackedEntriesUnder(root, paths);
-  const submodules = all.filter((entry) => entry.mode === GITLINK_MODE).map(({ path }) => path);
   return (paths) => {
     const specs = paths.map(readPathspec);
-    if (
-      specs.some(
-        (spec) => spec === null || submodules.some((path) => spec.pattern.startsWith(`${path}/`)),
-      )
-    ) {
-      return trackedEntriesUnder(root, paths);
-    }
+    if (specs.includes(null)) return trackedEntriesUnder(root, paths);
     const included = specs.filter((spec) => !spec.exclude);
     const excluded = specs.filter((spec) => spec.exclude);
     return all.filter(

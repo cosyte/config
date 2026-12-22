@@ -189,7 +189,7 @@ describe("the gate reads the files git lists, with one listing", () => {
     ["the start of a name", "doc", "'doc' is not tracked"],
     ["a name in another case", "DOCS", "'DOCS' is not tracked"],
     ["a file never staged", "docs/untracked.md", "'docs/untracked.md' is not tracked"],
-    ["a path inside a submodule", "vendor/x.md", "could not enumerate the surface path"],
+    ["a path inside a submodule", "vendor/x.md", "'vendor/x.md' is not tracked"],
     ["a path outside the repository", "../x.md", "could not enumerate the surface path"],
   ])("refuses %s", (_label, spec, message) => {
     const result = run({ surfacePaths: ["README.md", spec] });
