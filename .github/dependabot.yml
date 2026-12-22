@@ -5,10 +5,36 @@ updates:
     directory: "/"
     schedule:
       interval: weekly
-    open-pull-requests-limit: 5
+    open-pull-requests-limit: 10
+    # The group takes minor and patch updates only, so a major arrives in a pull request of its own
+    # and never holds the others back. The three groups of majors each hold packages that only work
+    # together: StrykerJS's runner and vitest's coverage package require the exact version of their
+    # core, and typescript-eslint and @eslint/js follow the ESLint major. The limit is ten so that
+    # open majors leave room for the groups; security updates have a separate limit.
     groups:
       dev-dependencies:
         dependency-type: development
+        update-types:
+          - minor
+          - patch
+      stryker-major:
+        patterns:
+          - "@stryker-mutator/*"
+        update-types:
+          - major
+      vitest-major:
+        patterns:
+          - "vitest"
+          - "@vitest/*"
+        update-types:
+          - major
+      eslint-major:
+        patterns:
+          - "eslint"
+          - "@eslint/*"
+          - "typescript-eslint"
+        update-types:
+          - major
     # Wait a day after a release before proposing it, the same 24 hours pnpm-workspace.yaml's
     # minimumReleaseAge holds every install to. Security updates are not delayed.
     cooldown:
