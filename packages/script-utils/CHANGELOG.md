@@ -1,5 +1,17 @@
 # Changelog
 
+## 0.1.22
+
+### Patch Changes
+
+- 62e0e56: `cosyte-internal-refs` and `runInternalRefsScan` now start two git processes per run, where a library with five surface paths started 13. Starting a process is slowest on Windows. They used to ask git once for each surface path and once for each source pass; they now list the index once and read the paths from that listing.
+
+  The files read, the findings and the refusals are the same. A path written with a pattern the gate does not read itself, such as `?`, `[...]`, a trailing slash or `:(icase)`, still goes to git, so it gets git's answer and costs one more process each time it is asked. A listing over 1 MiB, which used to be refused as one git could not produce, is now read.
+
+- 3e3f253: `cosyte-phi-scan` and `runPhiScan` now refuse a listed file that is no longer a regular file when it is read, even when its device and inode are the ones that were checked. A named pipe that had taken over the inode of a listed file read as empty, so the scan could count it as clean.
+
+  The refusal is the existing one, `the file changed between the check and the read, so it was not read`, at the exit code for a scan that could not run. A directory in the same position was already refused, with the system's own read error; it now gets this message. A regular file is read as before.
+
 ## 0.1.21
 
 ### Patch Changes
