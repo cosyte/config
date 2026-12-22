@@ -3,9 +3,9 @@
  *
  * A context that never reports reads, in the config, as a rule the lint holds, while every export
  * of that kind passes without an `@example`. `ExportNamedDeclaration > VariableDeclaration` was
- * one: an exported constant, an exported arrow function and an exported function expression all
- * passed with a doc comment and no `@example`, because the rule finds no doc comment on a
- * declaration whose comment sits before `export`.
+ * one until eslint-plugin-jsdoc 65.6: the rule found no doc comment on a declaration whose comment
+ * sits before `export`. It reports now, but on a constant holding a value as well, which owes no
+ * `@example`, so the config still does not list it.
  *
  * Each test lints one synthetic source file, written here into a scratch project, with the shared
  * config type-checked as a consumer runs it. No other repository is read.
@@ -127,14 +127,18 @@ describe("@cosyte/eslint-config: jsdoc/require-example", () => {
     ]);
   }, 60_000);
 
-  it("ExportNamedDeclaration > VariableDeclaration alone reports nothing", async () => {
-    // The context the config used to list: it passes a constant, an arrow function and a function
-    // expression alike, so it held nothing.
+  it("ExportNamedDeclaration > VariableDeclaration would report a plain constant too", async () => {
+    // The context the config used to list, and why it does not list it: it cannot tell a constant
+    // holding a value from one holding a function.
     const options = {
       ...shippedOptions(),
       contexts: ["ExportNamedDeclaration > VariableDeclaration"],
     };
-    expect(await reported(options)).toEqual([]);
+    expect(await reported(options)).toEqual([
+      lineOf("/** A constant. */"),
+      lineOf("/** An arrow function. */"),
+      lineOf("/** A function expression. */"),
+    ]);
   }, 60_000);
 
   it("every context the config lists reports on its own", async () => {
