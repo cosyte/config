@@ -3,7 +3,7 @@
  * body can have.
  *
  * WHAT THIS FILE IS FOR, AND WHY IT IS NOT A THIRD COPY OF THE TWO CORPORA THIS REPO ALREADY HAS.
- * `packages/test-utils/test/attw-gate.test.ts` grades the gate this repository runs on its own
+ * `packages/test-utils/test/attw-gate*.test.ts` grades the gate this repository runs on its own
  * published package, and `test/attw-scaffold.test.ts` grades the gate a freshly scaffolded parser
  * inherits. Both of them ran against a COPY of the probe. Consolidating two bodies into one is a
  * merge, and the failure mode of a merge is a mode that quietly stops being reported, which
@@ -81,17 +81,24 @@ interface Entry {
 
 interface Inventory {
   bodies: Record<string, unknown>;
-  corpora: Record<string, string>;
+  corpora: Record<string, string | string[]>;
   entries: Entry[];
 }
 
 const inventory = JSON.parse(readFileSync(INVENTORY, "utf8")) as Inventory;
 
-/** Corpus sources, read once. The `hl7` corpus is not in this repository and is never read. */
+/**
+ * Corpus sources, read once: a corpus kept in several files is read as one text, in its listed
+ * order. The `hl7` corpus is not in this repository and is never read.
+ */
 const CORPUS_SOURCE = new Map<string, string>();
 for (const [key, rel] of Object.entries(inventory.corpora)) {
   if (key === "hl7") continue;
-  CORPUS_SOURCE.set(key, readFileSync(join(REPO_ROOT, rel), "utf8"));
+  const files = [rel].flat();
+  CORPUS_SOURCE.set(
+    key,
+    files.map((file) => readFileSync(join(REPO_ROOT, file), "utf8")).join("\n"),
+  );
 }
 
 /**

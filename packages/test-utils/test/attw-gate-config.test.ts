@@ -1,0 +1,771 @@
+/**
+ * The attw gate: the config route, the pass line, the inherited npm environment, and net 3 (points 7, 8 and 9 there).
+ * `attw-gate.test.ts` says what every block of this suite pins and why it is here.
+ */
+
+import { spawnSync } from "node:child_process";
+import {
+  chmodSync,
+  copyFileSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+
+import {
+  ATTW_BIN,
+  attwFails,
+  counterfactual,
+  GATE_UNTYPED,
+  OFFLINE,
+  PKG_ROOT,
+  root,
+  run,
+  runAttw,
+  runWrapper,
+  SPAWN_TIMEOUT,
+  typesNotPacked,
+  UNTYPED,
+  wellFormed,
+  WRAPPER,
+  writePkg,
+} from "./_attw-gate.js";
+
+describe("the config route, which no argument guard can reach", () => {
+  // `readConfig()` applies a committed `.attw.json` AFTER argv and calls
+  // `setOptionValueWithSource` for every key except configPath/help/version, so a
+  // config file beats every argument this gate passes. There is no key deny-list
+  // any more. That was the shape the argument guard retired, and it refused only
+  // `quiet` and `format` while `definitelyTyped` walked past it. Net 2's
+  // structural form is what closes the route, and these cases pin each half
+  // against the mechanism that closes it.
+
+  /** A package whose tarball carries no types, plus whatever config the case needs. */
+  function untypedWithConfig(name: string, config: unknown): string {
+    const dir = join(root, name);
+    writePkg(
+      dir,
+      {
+        name: `attw-gate-fixture-${name}`,
+        version: "1.0.0",
+        main: "./index.js",
+        types: "./index.d.ts",
+        files: ["index.js"],
+      },
+      {
+        // A REAL named export, so that once types are merged in attw finds no
+        // problem to red on. Without it the DefinitelyTyped case below reds on
+        // `NamedExports` and would pass for a reason that is not this gate's.
+        "index.js": "module.exports.a = 1;\n",
+        "index.d.ts": "export declare const a: number;\n",
+        ".attw.json": JSON.stringify(config),
+      },
+    );
+    return dir;
+  }
+
+  it(
+    'reds on {"quiet": true}, which empties the transcript',
+    () => {
+      const dir = untypedWithConfig("config-quiet", { quiet: true });
+      // The counterfactual: bare attw takes the config and goes silent, exit 0.
+      const bare = runAttw(dir);
+      expect(bare.code).toBe(0);
+      expect(bare.out).not.toContain(UNTYPED);
+
+      const r = runWrapper(dir);
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain("printed nothing to stdout");
+    },
+    SPAWN_TIMEOUT,
+  );
+
+  it(
+    'reds on {"format": "table"}, which BEATS the --format json the gate passes',
+    () => {
+      // This is the half that proves config wins over argv: the gate appends
+      // `--format json`, and readConfig overwrites it afterwards.
+      const dir = untypedWithConfig("config-format", { format: "table" });
+      const r = runWrapper(dir);
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain("not the JSON document this gate asked for");
+    },
+    SPAWN_TIMEOUT,
+  );
+
+  it(
+    'reds on {"definitelyTyped": "<@types tarball>"}, the one the parse alone does NOT catch',
+    () => {
+      // THE CASE THE STRUCTURAL NET EXISTS FOR, and the one that exited 0 through
+      // this gate's previous shape. `checkPackage` sets its verdict from
+      // `pkg.typesPackage` ALONE, so merging a DefinitelyTyped tarball in makes a
+      // tarball with no declaration file anywhere analyse as fully typed. The
+      // output is valid JSON and attw exits 0, so nothing about parsing catches
+      // it: `analysis.types.kind` is what does.
+      const dtSrc = join(root, "dt-source");
+      writePkg(
+        dtSrc,
+        {
+          // `@types/<name>` for the victim below, so the merged declarations land
+          // where TypeScript actually resolves them. A mis-named types package
+          // merges in and then fails to resolve, which reds for the wrong reason.
+          name: "@types/attw-gate-fixture-config-dt",
+          version: "1.0.0",
+          types: "./index.d.ts",
+          files: ["index.d.ts"],
+          homepage: "https://example.invalid",
+        },
+        { "index.d.ts": "export declare const a: number;\n" },
+      );
+      // `--no-json` PINS THE OUTPUT FORMAT THIS PARSE ASSUMES, AND IT IS NOT
+      // BELT-AND-BRACES. `--silent` controls how MUCH npm prints, never in WHICH
+      // FORMAT, and `json` is an ordinary npm config: any ambient `npm_config_json`
+      // (or `NPM_CONFIG_JSON`) in the environment makes `npm pack` emit a JSON array
+      // instead of the filename. Reading `.pop()` off that yields `]`, so the assertion
+      // below fails with "expected ']' to match /\.tgz$/" on an unrelated change. This
+      // reproduced deterministically in the `release` job while passing locally and in
+      // `verify`, which is exactly the shape of a test that inherits its format from the
+      // caller's environment. Never read npm's human output without pinning the flag.
+      const packed = run("npm", ["pack", "--silent", "--no-json"], dtSrc);
+      expect(packed.code, packed.out).toBe(0);
+      const tgz = packed.out.trim().split("\n").filter(Boolean).pop() ?? "";
+      expect(tgz).toMatch(/\.tgz$/);
+
+      const dir = untypedWithConfig("config-dt", { definitelyTyped: "./types.tgz" });
+      copyFileSync(join(dtSrc, tgz), join(dir, "types.tgz"));
+
+      // THE COUNTERFACTUAL, MEASURED RATHER THAN ASSERTED: bare attw exits 0, the
+      // untyped sentence never appears, and the JSON says the package is typed.
+      // Without this the wrapper's red below could be any old failure.
+      //
+      // NOTE THAT THESE RUNS PASS `--no-definitely-typed`, WHICH SETS THE OPTION
+      // FALSE, AND THE MERGE HAPPENS ANYWAY. That is the config route in one
+      // assertion: readConfig() runs after argv, so the file overwrites even an
+      // explicit flag. It also keeps these runs off the network, since the types
+      // come from the local tarball.
+      const bare = runAttw(dir);
+      expect(bare.code).toBe(0);
+      expect(bare.out).not.toContain(UNTYPED);
+      const asJson = run(ATTW_BIN, ["--pack", ".", ...OFFLINE, "--format", "json"], dir);
+      expect(asJson.code).toBe(0);
+      const report = JSON.parse(asJson.out) as { analysis: { types: { kind: string } } };
+      expect(report.analysis.types.kind).toBe("@types");
+
+      // ...and the gate reds on it, naming the reason.
+      const r = runWrapper(dir);
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain("did NOT come from its own");
+      expect(r.out).toContain('"@types"');
+    },
+    SPAWN_TIMEOUT,
+  );
+
+  it(
+    "CONTROL: the same fixture WITHOUT a config still reds, and a well-formed one is still green",
+    () => {
+      // The first half stops the cases above passing because the fixture is
+      // broken in some way that has nothing to do with the config. The second is
+      // the over-strictness control: `kind === "included"` must not red a package
+      // that legitimately ships its own types, or the gate is worse than useless.
+      const noConfig = join(root, "config-control");
+      writePkg(
+        noConfig,
+        {
+          name: "attw-gate-fixture-config-control",
+          version: "1.0.0",
+          main: "./index.js",
+          types: "./index.d.ts",
+          files: ["index.js"],
+        },
+        {
+          "index.js": "module.exports.a = 1;\n",
+          "index.d.ts": "export declare const a: number;\n",
+        },
+      );
+      const r = runWrapper(noConfig);
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain("analysed this package as UNTYPED");
+
+      const green = runWrapper(wellFormed);
+      expect(green.code).toBe(0);
+      expect(green.out).toContain("kind=included");
+    },
+    SPAWN_TIMEOUT,
+  );
+});
+
+describe("what the pass line may and may not claim", () => {
+  /**
+   * A package whose declarations are reachable only through `exports`, so node10
+   * (which does not understand `exports`) cannot resolve them. attw reds on it at
+   * `strict` and exits 0 under `--profile node16`, which suppresses node10. That
+   * makes it the fixture for the difference between attw's STATUS and attw's
+   * FINDINGS: `getExitCode` filters `analysis.problems` for the status, while the
+   * JSON document keeps the unfiltered list.
+   */
+  let node10Unresolvable: string;
+
+  beforeAll(() => {
+    node10Unresolvable = join(root, "node10-unresolvable");
+    mkdirSync(join(node10Unresolvable, "dist"), { recursive: true });
+    writeFileSync(
+      join(node10Unresolvable, "package.json"),
+      JSON.stringify(
+        {
+          name: "attw-gate-fixture-node10",
+          version: "1.0.0",
+          type: "module",
+          exports: {
+            ".": {
+              import: { types: "./dist/index.d.ts", default: "./dist/index.mjs" },
+              require: { types: "./dist/index.d.cts", default: "./dist/index.cjs" },
+            },
+          },
+          files: ["dist"],
+        },
+        null,
+        2,
+      ),
+    );
+    for (const [name, body] of Object.entries({
+      "dist/index.mjs": "export const a = 1;\n",
+      "dist/index.d.ts": "export declare const a: number;\n",
+      "dist/index.cjs": "module.exports.a = 1;\n",
+      "dist/index.d.cts": "export declare const a: number;\n",
+    })) {
+      writeFileSync(join(node10Unresolvable, name), body);
+    }
+  });
+
+  it(
+    "never says `no problems` when attw reported some and only its STATUS was suppressed",
+    () => {
+      // THE COUNTERFACTUAL FIRST, so this cannot pass on a fixture with no problem
+      // to suppress: strict reds, and `--profile node16` (which SEVERAL SIBLING
+      // MANIFESTS PASS, so this is not an exotic invocation) turns the same package
+      // green while the finding stays in the document.
+      const strict = runAttw(node10Unresolvable);
+      expect(strict.code).not.toBe(0);
+      const suppressed = run(
+        ATTW_BIN,
+        ["--pack", ".", ...OFFLINE, "--profile", "node16"],
+        node10Unresolvable,
+      );
+      expect(suppressed.code).toBe(0);
+
+      const r = runWrapper(node10Unresolvable, [...OFFLINE, "--profile", "node16"]);
+      expect(r.code).toBe(0);
+      // BOTH WORDINGS OF THE FALSE CLAIM, pinned as absent, because the string moved
+      // once already. The draft that shipped wrong said `and attw found no problems.`
+      // over exactly this case; the current line says `reported no problems`. Pinning
+      // only the current spelling would not have caught the draft it replaced, which
+      // is the whole reason this case exists.
+      expect(r.out).not.toContain("found no problems");
+      expect(r.out).not.toContain("reported no problems");
+      // ...and the finding is surfaced rather than swallowed by the exit code.
+      expect(r.out).toContain("NoResolution");
+    },
+    SPAWN_TIMEOUT,
+  );
+
+  it(
+    "CONTROL: a package with genuinely no problems DOES say so",
+    () => {
+      // Without this the assertion above is satisfied by a gate that never claims
+      // a clean bill of health, which would make the message useless.
+      const r = runWrapper(wellFormed);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("reported no problems");
+    },
+    SPAWN_TIMEOUT,
+  );
+
+  it(
+    "renders a readable problem digest on the failure path, not raw JSON",
+    () => {
+      // The gate asks for `--format json` because net 2 reads structure, which
+      // costs the human attw's table. This file calls itself a gate "made to report
+      // its own failure", so the digest is what pays that back.
+      const r = runWrapper(node10Unresolvable);
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain("attw reported 1 problem kind(s)");
+      expect(r.out).toContain("NoResolution");
+      expect(r.out).not.toContain('{"analysis"');
+    },
+    SPAWN_TIMEOUT,
+  );
+
+  it(
+    "CLOSED BY NET 3, AND NOT BY WIDENING THIS NET: a config relaxing attw's exit code no longer passes a package whose DECLARED types are not packed",
+    () => {
+      // THIS CASE USED TO BE EXPECTED TO PASS, and was pinned as an open hole that
+      // the docblock and `scripts/parser-template/CLAUDE.md` both disclosed. It is
+      // inverted here rather than deleted, because the inversion IS the record that
+      // the hole closed, and the prose in both files moved in the same change.
+      //
+      // WHAT DID NOT CHANGE, and the distinction is the whole point: `kind` is
+      // still `containsTypes()`, this net still asserts nothing more than that, and
+      // the pass line still says nothing more than that. The DECLARED
+      // `dist/index.d.ts` is left out of `files` while an undeclared
+      // `dist/internal.d.ts` is packed, so `kind` is legitimately "included" and
+      // net 2 is legitimately satisfied. What refuses it is net 3, which reads
+      // npm's pack listing and asks attw nothing.
+      const dir = join(root, "stray-ts");
+      mkdirSync(join(dir, "dist"), { recursive: true });
+      writeFileSync(
+        join(dir, "package.json"),
+        JSON.stringify(
+          {
+            name: "attw-gate-fixture-strayts",
+            version: "1.0.0",
+            main: "./dist/index.js",
+            types: "./dist/index.d.ts",
+            files: ["dist/index.js", "dist/internal.d.ts"],
+          },
+          null,
+          2,
+        ),
+      );
+      writeFileSync(join(dir, "dist/index.js"), "module.exports.a = 1;\n");
+      writeFileSync(join(dir, "dist/index.d.ts"), "export declare const a: number;\n");
+      writeFileSync(join(dir, "dist/internal.d.ts"), "export declare const b: number;\n");
+
+      // Without a config the gate reds, on attw's own status. Unchanged.
+      expect(runWrapper(dir).code).not.toBe(0);
+
+      // With one that relaxes that status it used to pass. It now reds on net 3,
+      // and names the declared path that went missing rather than leaving the
+      // reader to infer it from a resolution table.
+      writeFileSync(
+        join(dir, ".attw.json"),
+        JSON.stringify({ ignoreRules: ["untyped-resolution"] }),
+      );
+      const r = runWrapper(dir);
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain("declares paths the published tarball would NOT carry");
+      expect(r.out).toContain("./dist/index.d.ts");
+      // And it did NOT get there by reading attw's suppressed findings: net 3 never
+      // looks at them. See the residue case in the net 3 block, which is a package
+      // with a suppressed finding that still passes because its declared paths are
+      // all packed.
+    },
+    SPAWN_TIMEOUT,
+  );
+
+  it(
+    "reads a JSON document larger than spawnSync's default 1 MiB buffer",
+    () => {
+      // `--format json` is 20 to 50 times the size of the table this gate used to
+      // read, so the default buffer is reachable by an ordinary package with many
+      // entrypoints or unbundled declarations. Without maxBuffer the gate dies on
+      // ENOBUFS: a RED on a package attw passed, and an illegible one.
+      const dir = join(root, "big-output");
+      mkdirSync(join(dir, "node_modules", ".bin"), { recursive: true });
+      mkdirSync(join(dir, "scripts"), { recursive: true });
+      // THE MANIFEST DECLARES ONE PATH, AND IT USED TO DECLARE NONE. `{ name, version, private }`
+      // reached the shim under the old body; the shared body refuses a manifest that declares
+      // nothing before it spawns anything, so this fixture would be measuring that refusal instead
+      // of the read buffer. One packed `main` is the smallest manifest that still reaches the spawn,
+      // and the buffer assertion below is unchanged.
+      writeFileSync(
+        join(dir, "package.json"),
+        JSON.stringify(
+          {
+            name: "attw-gate-fixture-big",
+            version: "1.0.0",
+            private: true,
+            main: "./index.js",
+            files: ["index.js"],
+          },
+          null,
+          2,
+        ),
+      );
+      writeFileSync(join(dir, "index.js"), "module.exports.a = 1;\n");
+      // The wrapper is a caller, so the fixture gets the body at the path its import resolves
+      // through: the same plant `pnpm install` makes, symlinked because nothing here mutates it.
+      mkdirSync(join(dir, "node_modules", "@cosyte"), { recursive: true });
+      symlinkSync(
+        join(PKG_ROOT, "node_modules", "@cosyte", "script-utils"),
+        join(dir, "node_modules", "@cosyte", "script-utils"),
+        "dir",
+      );
+      writeFileSync(join(dir, "scripts", "attw.mjs"), readFileSync(WRAPPER));
+      const shim = join(dir, "node_modules", ".bin", "attw");
+      // A valid document, deliberately past the default buffer.
+      writeFileSync(
+        shim,
+        `#!/usr/bin/env node\n` +
+          `const pad = "x".repeat(2 * 1024 * 1024);\n` +
+          `process.stdout.write(JSON.stringify({ analysis: { packageName: "big", ` +
+          `packageVersion: "1.0.0", types: { kind: "included" }, pad } }) + "\\n");\n`,
+      );
+      chmodSync(shim, 0o755);
+
+      // THE CONTROL: the document really is past the default, so this case is not
+      // vacuous. Measured here rather than assumed from the padding constant.
+      const emitted = run(process.execPath, [shim], dir);
+      expect(emitted.out.length).toBeGreaterThan(1024 * 1024);
+
+      const r = run(process.execPath, [join(dir, "scripts", "attw.mjs")], dir);
+      expect(r.out).not.toContain("ENOBUFS");
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("kind=included");
+    },
+    SPAWN_TIMEOUT,
+  );
+});
+
+describe("the environment a nested npm pack must not inherit", () => {
+  // WHAT THIS IS, AND WHY IT IS NOT AN INVENTED HAZARD. `pnpm publish --dry-run`
+  // exports `npm_config_dry_run=true` into every lifecycle script it runs, and
+  // `@cosyte/test-utils`'s `prepublishOnly` runs `pnpm test`, which runs this file.
+  // Under that variable `npm pack` prints its listing and writes no tarball, so
+  // every `attw --pack` here opened a file that was never written: seven cases red
+  // with `ENOENT`, on a Version PR, on a tree whose only change was a CHANGELOG.
+  // It hid until then because `publish --dry-run` SKIPS a version already on npm,
+  // so the chain runs on nothing but a version bump.
+  //
+  // The plants below are the whole of that fault, reproduced without a publish.
+
+  /**
+   * The spellings that reach npm THROUGH THIS ROUTE. attw packs with
+   * `execSync("npm pack")`, so the variable has to survive a shell; see the case
+   * below for the one npm honours that does not.
+   */
+  const DRY_RUN_SPELLINGS: [string, Record<string, string>][] = [
+    ["npm_config_dry_run", { npm_config_dry_run: "true" }],
+    ["NPM_CONFIG_DRY_RUN (npm lower-cases the key)", { NPM_CONFIG_DRY_RUN: "true" }],
+  ];
+
+  it(
+    "COUNTERFACTUAL: bare attw dies on ENOENT under an inherited npm dry run",
+    () => {
+      // Without this, every case below could pass on a wrapper that changed
+      // nothing, because a plant that does not break anything proves nothing.
+      const r = runAttw(typesNotPacked, { npm_config_dry_run: "true" });
+      expect(r.code).not.toBe(0);
+      expect(r.out).toContain("ENOENT");
+      // And the gate goes BLIND rather than merely noisy: the sentence net 2 reads
+      // is absent, because there was no tarball to analyse.
+      expect(r.out).not.toContain(UNTYPED);
+    },
+    SPAWN_TIMEOUT,
+  );
+
+  it.each(DRY_RUN_SPELLINGS)(
+    "the wrapper still gates an untyped pack with %s planted",
+    (_name, env) => {
+      const r = runWrapper(typesNotPacked, OFFLINE, env);
+      expect(r.out).toContain(GATE_UNTYPED);
+      expect(r.out).not.toContain("ENOENT");
+      expect(r.code).not.toBe(0);
+    },
+    SPAWN_TIMEOUT,
+  );
+
+  it(
+    "the hyphen spelling reaches npm only if /bin/sh forwards it, and the wrapper holds either way",
+    () => {
+      // WHY THIS CASE MEASURES THE SHELL INSTEAD OF ASSERTING ONE ANSWER. npm
+      // honours `npm_config_dry-run` too, but attw packs with
+      // `execSync("npm pack")`, so the variable has to cross `/bin/sh`, and that
+      // name is not a valid shell identifier. DASH, which Debian and Ubuntu ship as
+      // `/bin/sh` (so the CI runner too), drops it; BASH forwards it, including when
+      // it is invoked as `sh`. Two earlier drafts of this case got that wrong in opposite
+      // directions: the first planted the hyphen through the wrapper as though it
+      // pinned something (it passes against the unfixed wrapper, so it pinned
+      // nothing), the second asserted dash's answer as a property of shells, which
+      // would red on a box where `/bin/sh` is bash.
+      // `/bin/sh` LITERALLY, not `sh` from PATH: `execSync` takes the former, and a
+      // PATH holding a different `sh` would have this case measuring one shell and
+      // attw using another. Both mismatch directions fail red rather than green,
+      // but red for a reason that is not about this gate costs an hour.
+      const probe = spawnSync("/bin/sh", ["-c", "printenv npm_config_dry-run || true"], {
+        encoding: "utf8",
+        env: { ...process.env, "npm_config_dry-run": "true" },
+      });
+      const shellForwardsIt = (probe.stdout ?? "").trim() === "true";
+
+      // The bare CLI, where nothing strips anything: whichever answer this shell
+      // gives, attw's behaviour follows from it.
+      const bare = runAttw(typesNotPacked, { "npm_config_dry-run": "true" });
+      if (shellForwardsIt) {
+        expect(bare.out).toContain("ENOENT");
+        expect(bare.code).not.toBe(0);
+      } else {
+        expect(bare.out).toContain(UNTYPED);
+        expect(bare.out).not.toContain("ENOENT");
+        expect(bare.code).toBe(0);
+      }
+
+      // The wrapper's answer, which is the same sentence on both shells. ON DASH
+      // THIS PINS NOTHING and is not labelled as though it did: the hyphen never
+      // reaches npm there, so the UNFIXED wrapper satisfies these three assertions
+      // too. It is coverage that becomes a real pin on a bash-as-`sh` box, and the
+      // wrapper is pinned non-vacuously either way by the underscore cases above.
+      const gated = runWrapper(typesNotPacked, OFFLINE, { "npm_config_dry-run": "true" });
+      expect(gated.out).toContain(GATE_UNTYPED);
+      expect(gated.out).not.toContain("ENOENT");
+      expect(gated.code).not.toBe(0);
+    },
+    SPAWN_TIMEOUT,
+  );
+
+  it(
+    "the same, for a pack-destination that would move the tarball attw computed",
+    () => {
+      // attw builds `<dir>/<name>-<version>.tgz` from the manifest and never asks
+      // npm where the file went, so redirecting the write is the other half of the
+      // same fault. Counterfactual first, on the bare CLI.
+      const elsewhere = mkdtempSync(join(tmpdir(), "attw-gate-packdest-"));
+      try {
+        const bare = runAttw(typesNotPacked, { npm_config_pack_destination: elsewhere });
+        expect(bare.code).not.toBe(0);
+        expect(bare.out).toContain("ENOENT");
+        expect(bare.out).not.toContain(UNTYPED);
+
+        const gated = runWrapper(typesNotPacked, OFFLINE, {
+          npm_config_pack_destination: elsewhere,
+        });
+        expect(gated.out).toContain(GATE_UNTYPED);
+        expect(gated.out).not.toContain("ENOENT");
+        expect(gated.code).not.toBe(0);
+      } finally {
+        rmSync(elsewhere, { recursive: true, force: true });
+      }
+    },
+    SPAWN_TIMEOUT,
+  );
+
+  it(
+    "NEGATIVE CONTROL: the strip does not turn a real attw failure green",
+    () => {
+      // The wrapper hands attw a clean pack environment; it must not hand it a
+      // clean bill of health. `attwFails` reds on its own merits, planted or not.
+      const r = runWrapper(attwFails, OFFLINE, { npm_config_dry_run: "true" });
+      expect(r.code).not.toBe(0);
+      expect(r.out).not.toContain("ENOENT");
+      expect(r.code).toBe(runAttw(attwFails).code);
+    },
+    SPAWN_TIMEOUT,
+  );
+});
+
+describe("net 3: the DECLARED paths must be in the tarball", () => {
+  // THE CASE THIS BLOCK EXISTS FOR. Net 2 asserts `analysis.types.kind`, and
+  // `"included"` is `containsTypes()`: SOME TypeScript-extension file is in the
+  // tarball, never that the DECLARED ones are. So a package that loses its
+  // declared `.d.ts` while packing a stray one satisfies net 2, and net 1 misses
+  // it because net 1 reads the WORKING TREE while the loss is in `files`. The only
+  // thing left catching it was attw's own EXIT CODE, and a committed `.attw.json`
+  // relaxes exactly that. Net 3 reads npm's own pack listing, which no attw
+  // configuration can reach.
+
+  /**
+   * The item's exact shape: the declared `./dist/index.d.ts` is on disk (so net 1
+   * passes) but out of `files`, while an UNDECLARED `./dist/internal.d.ts` is
+   * packed (so `containsTypes()` is true and net 2 passes).
+   */
+  function declaredTypesLost(name: string, config?: unknown): string {
+    const dir = join(root, name);
+    mkdirSync(join(dir, "dist"), { recursive: true });
+    writeFileSync(
+      join(dir, "package.json"),
+      JSON.stringify(
+        {
+          name: `attw-gate-fixture-${name}`,
+          version: "1.0.0",
+          type: "module",
+          main: "./dist/index.mjs",
+          types: "./dist/index.d.ts",
+          exports: { ".": { types: "./dist/index.d.ts", import: "./dist/index.mjs" } },
+          files: ["dist/index.mjs", "dist/internal.d.ts"],
+        },
+        null,
+        2,
+      ),
+    );
+    writeFileSync(join(dir, "dist/index.mjs"), "export const a = 1;\n");
+    writeFileSync(join(dir, "dist/index.d.ts"), "export declare const a: number;\n");
+    writeFileSync(join(dir, "dist/internal.d.ts"), "export declare const b: number;\n");
+    if (config !== undefined) writeFileSync(join(dir, ".attw.json"), JSON.stringify(config));
+    return dir;
+  }
+
+  /**
+   * The gate with net 3 SURGICALLY REMOVED: the RED-BEFORE half of this block. See `counterfactual`
+   * above for how the copy is built and what is known to be box-dependent about it.
+   */
+  let withoutNet3 = "";
+  let withoutNet3Root = "";
+
+  beforeAll(() => {
+    const built = counterfactual("net3-base", (src) => {
+      const from = src.indexOf("// ---- Net 3:");
+      // A NAMED CLOSING MARKER, and it replaced a cut to the pass line's own comment.
+      // That older shape put everything added between net 3 and the pass line inside
+      // the slice: net 4 landed there and took a `let` declaration the pass line reads
+      // with it, and these three cases died on a ReferenceError that reads as a plain
+      // exit 1. The marker keeps the slice to net 3 whatever grows after it.
+      const to = src.indexOf("// ---- END Net 3");
+      expect(from).toBeGreaterThan(-1);
+      expect(to).toBeGreaterThan(from);
+      return src.slice(0, from) + src.slice(to);
+    });
+    withoutNet3 = built.caller;
+    withoutNet3Root = built.root;
+  });
+
+  afterAll(() => {
+    if (withoutNet3Root) rmSync(withoutNet3Root, { recursive: true, force: true });
+  });
+
+  // Each of these was measured to relax attw's exit code on this fixture. They are
+  // pinned as CASES, never as a list the gate refuses: net 3 never reads the config
+  // at all, which is why a key nobody has enumerated is not a hole in it.
+  const relaxations: [string, unknown][] = [
+    ["ignoreRules", { ignoreRules: ["untyped-resolution", "no-resolution", "fallback-condition"] }],
+    ["ignoreResolutions", { ignoreResolutions: ["node10", "node16-cjs", "node16-esm", "bundler"] }],
+    ["an-empty-entrypoints", { entrypoints: [] }],
+  ];
+
+  for (const [label, config] of relaxations) {
+    it(
+      `RED BEFORE, GREEN AFTER: a config setting ${label} hid a lost declaration`,
+      () => {
+        const dir = declaredTypesLost(`net3-${label}`, config);
+
+        // COUNTERFACTUAL. Without net 3 this exact tree passes the whole gate,
+        // which is the defect. attw is not at fault and is not being blamed here:
+        // it exits 0 because it was configured to.
+        const before = run(process.execPath, [withoutNet3, ...OFFLINE], dir);
+        expect(before.code).toBe(0);
+        // LIVENESS, so a counterfactual that died before reaching `attw` can never
+        // be mistaken for one that ran and passed. Exit 0 alone would not
+        // distinguish them if this file ever grows an early success path.
+        expect(before.out).toContain("attw gate:");
+
+        // And with net 3 it reds, naming the path that went missing.
+        const after = runWrapper(dir);
+        expect(after.code).not.toBe(0);
+        expect(after.out).toContain("declares paths the published tarball would NOT carry");
+        expect(after.out).toContain("./dist/index.d.ts");
+      },
+      SPAWN_TIMEOUT,
+    );
+  }
+
+  it(
+    "the unconfigured case was already red and stays red, through attw's own status",
+    () => {
+      // Net 3 must not be credited with a catch that was never open. With no
+      // config, attw reds on its own and the gate forwards that, before and after.
+      const dir = declaredTypesLost("net3-unconfigured");
+      expect(run(process.execPath, [withoutNet3, ...OFFLINE], dir).code).not.toBe(0);
+      expect(runWrapper(dir).code).not.toBe(0);
+    },
+    SPAWN_TIMEOUT,
+  );
+
+  it(
+    "NEGATIVE CONTROL: a well-formed package stays green, and the pass line counts what it checked",
+    () => {
+      // A gate that only ever fails is not a gate. `wellFormed` declares four paths
+      // and packs all four.
+      const r = runWrapper(wellFormed);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("all 4 relative artifact path(s) package.json declares are in the");
+      // The claim is bounded in the same breath it is made. See "WHAT THESE NETS
+      // DO NOT CLAIM" in the wrapper's docblock.
+      expect(r.out).toContain("presence, not resolution");
+    },
+    SPAWN_TIMEOUT,
+  );
+
+  it(
+    "THE RESIDUE, PINNED SO THE PROSE CANNOT QUIETLY WIDEN: net 3 says nothing about resolution",
+    () => {
+      // All declared paths ARE packed, and the package is still broken: it ships
+      // ESM under a CJS-default `main`. Bare attw reds; a config that relaxes its
+      // exit code makes the whole gate green, net 3 included, and net 3 is RIGHT to
+      // be satisfied because both declared paths really are in the tarball. This is
+      // the half of the config route that is still open, and it is pinned here so
+      // that a future draft claiming otherwise reds.
+      const dir = join(root, "net3-residue");
+      mkdirSync(join(dir, "dist"), { recursive: true });
+      writeFileSync(
+        join(dir, "package.json"),
+        JSON.stringify(
+          {
+            name: "attw-gate-fixture-net3-residue",
+            version: "1.0.0",
+            main: "./dist/index.js",
+            types: "./dist/index.d.ts",
+            exports: { ".": { import: "./dist/index.js", types: "./dist/index.d.ts" } },
+            files: ["dist"],
+          },
+          null,
+          2,
+        ),
+      );
+      writeFileSync(join(dir, "dist/index.js"), "export const a = 1;\n");
+      writeFileSync(join(dir, "dist/index.d.ts"), "export declare const a: number;\n");
+
+      expect(runAttw(dir).code).not.toBe(0);
+
+      writeFileSync(
+        join(dir, ".attw.json"),
+        JSON.stringify({ ignoreRules: ["unexpected-module-syntax", "fallback-condition"] }),
+      );
+      const r = runWrapper(dir);
+      expect(r.code).toBe(0);
+      expect(r.out).toContain("all 2 relative artifact path(s) package.json declares are in the");
+      // Suppressed, but never swallowed: the gate prints what it did not gate.
+      expect(r.out).toContain("UnexpectedModuleSyntax");
+    },
+    SPAWN_TIMEOUT,
+  );
+
+  it(
+    "FAILS CLOSED when npm's pack listing cannot be read",
+    () => {
+      // An answer this net could not read is not a green one. The shim intercepts
+      // ONLY the `--json` call net 3 makes and hands the real npm everything else,
+      // so attw's own nested `npm pack` still works and the run reaches net 3.
+      const shimDir = mkdtempSync(join(tmpdir(), "attw-gate-npmshim-"));
+      try {
+        const shim = join(shimDir, "npm");
+        // IT RESTORES THE ORIGINAL PATH BEFORE DELEGATING, AND THAT IS NOT
+        // COSMETIC. `npm` can itself be a version-manager shim that re-resolves
+        // `npm` through PATH (mise's does), in which case exec-ing the path
+        // `command -v npm` reports lands back on THIS file and recurses until the
+        // test times out. Measured, and it cost a run.
+        writeFileSync(
+          shim,
+          `#!/bin/sh\n` +
+            `for a in "$@"; do [ "$a" = "--json" ] && { echo 'not a json document'; exit 0; }; done\n` +
+            `PATH=${JSON.stringify(process.env["PATH"] ?? "")}; export PATH\n` +
+            `exec npm "$@"\n`,
+        );
+        chmodSync(shim, 0o755);
+        const r = runWrapper(wellFormed, OFFLINE, {
+          PATH: `${shimDir}:${process.env["PATH"] ?? ""}`,
+        });
+        expect(r.code).not.toBe(0);
+        expect(r.out).toContain("could not read which files a tarball");
+        expect(r.out).toContain("did not print JSON");
+      } finally {
+        rmSync(shimDir, { recursive: true, force: true });
+      }
+    },
+    SPAWN_TIMEOUT,
+  );
+});

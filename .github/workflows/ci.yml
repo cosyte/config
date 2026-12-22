@@ -29,10 +29,19 @@ permissions:
 # a thin caller of the shared workflow". Every action is pinned to a full commit SHA with its version,
 # and every job carries a timeout.
 jobs:
+  # THE REQUIRED CHECK, `verify (22)` and `verify (24)`, AND WHAT IT STANDS FOR. The suites take most
+  # of the time, so they run in two jobs side by side: `root-suite` (the root suite, with the format,
+  # type, lint, build and attw checks) and `package-suites` (each package's own suite, and the
+  # coverage ratchet over their reports). `verify` needs both, runs even when one of them did not
+  # succeed, and fails unless both did: a job that a failed `needs:` skips would satisfy the
+  # required check. So a step in any of the three jobs can refuse a merge, though the ruleset names
+  # only `verify`. `needs` reads a job's whole matrix, so a failure on either Node line fails both
+  # `verify` legs. test/verify-parts-workflow.test.ts holds this wiring.
   verify:
     runs-on: ubuntu-latest
-    # About four minutes on a hosted runner (2026-11-08); the margin covers a cold pnpm cache.
-    timeout-minutes: 30
+    needs: [root-suite, package-suites]
+    if: ${{ !cancelled() }}
+    timeout-minutes: 10
     strategy:
       fail-fast: false
       matrix:
@@ -42,6 +51,16 @@ jobs:
         # release-dry-run) pins 22.22, the oldest line tsup 9 and eslint-plugin-jsdoc 65 run on.
         node: ["22", "24"]
     steps:
+      - name: Both suite jobs succeeded
+        env:
+          ROOT_SUITE: ${{ needs.root-suite.result }}
+          PACKAGE_SUITES: ${{ needs.package-suites.result }}
+        run: |
+          echo "root-suite: ${ROOT_SUITE}; package-suites: ${PACKAGE_SUITES}"
+          if [ "${ROOT_SUITE}" != "success" ] || [ "${PACKAGE_SUITES}" != "success" ]; then
+            echo "::error::a suite job did not succeed; its own log says why"
+            exit 1
+          fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           # Needed by the release-notes gate below, which classifies HEAD against HEAD^ and reads the
@@ -52,7 +71,6 @@ jobs:
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: ${{ matrix.node }}
-          cache: pnpm
       # THE TWO RELEASE GATES, RUN HERE RATHER THAN ONLY IN release.yml, and for the same reason the
       # em-dash gate is duplicated below: `verify` is a REQUIRED status check in this repo's
       # `config-ci-required-checks` ruleset, so this is the half that can be made blocking from
@@ -60,7 +78,7 @@ jobs:
       # that triggers the release, which for the notes gate means after an approver has already been
       # asked to approve a run that cannot succeed.
       #
-      # Both are zero-dependency node, so they run before install.
+      # Both are zero-dependency node, like every gate in this job, so the job installs nothing.
       #
       # On a "Version Packages" PR this is exactly the right check. `actions/checkout` builds a merge
       # commit whose first parent is the base branch, so HEAD carries the bumped versions with the
@@ -84,21 +102,8 @@ jobs:
       # regression after the merge that triggers a release, which for a credential is after an
       # approver has already been asked to approve a deployment carrying it.
       #
-      # Zero-dependency node, like the two gates above, so it runs before install.
+      # Zero-dependency node, like the two gates above.
       - run: node scripts/credential-surface.mjs
-      # THE INSTALL-HARDENING GATE, AND IT RUNS BEFORE THE INSTALL IT GUARDS. `minimumReleaseAge`
-      # and `trustPolicy` are the only two things between a compromised release and this runner
-      # during the window between its publication and its removal from the registry, and pnpm 10.34.5
-      # ships BOTH switched off: they are in force here only because pnpm-workspace.yaml says so.
-      # This asks pnpm what it would actually use, compares it to the floor drift-manifest.json
-      # requires, refuses an exemption nobody wrote a reason for, and refuses a pnpm too old to know
-      # the settings at all. Running it AFTER `pnpm install --frozen-lockfile` would report on an
-      # install that had already happened.
-      #
-      # It belongs in `verify` rather than only on the release path for the same reason as the three
-      # gates above: `verify` is a REQUIRED status check in this repo's `config-ci-required-checks`
-      # ruleset, so this is the copy that can REFUSE A MERGE. Zero-dependency node, like them.
-      - run: node scripts/install-hardening.mjs
       # THE README SHAPE GATE. A README is inside every published package's `files` array,
       # so its text is FROZEN INTO THE TARBALL at publish time and a wrong string can be corrected
       # only by publishing again. That makes it the one surface here where catching a defect after
@@ -106,12 +111,12 @@ jobs:
       # check in this repo's `config-ci-required-checks` ruleset and is therefore the copy that can
       # REFUSE A MERGE. Running it only locally would make the skeleton an assertion again.
       #
-      # Zero-dependency node, like the four gates above, so it runs before install.
+      # Zero-dependency node, like the gates above.
       - run: node scripts/readme-check.mjs
       # THE CLAUDE.md CARD CHECK. This repository's own card is graded by the checker every
       # repository runs (`@cosyte/script-utils/claude-card`, documentation/claude-card.md), and the
-      # parser template's card by test/scaffold-claude-card.test.ts. Zero-dependency node, so it runs
-      # before install like the gates above.
+      # parser template's card by test/scaffold-claude-card.test.ts. Zero-dependency node, like the
+      # gates above.
       - run: node packages/script-utils/claude-card.js
       # THE ESTATE BASELINE GATE, AND THIS LINE IS WHAT MAKES drift-manifest.json A STANDARD
       # THAT CAN REFUSE A MERGE. The checker has always exited non-zero on drift; nothing consumed
@@ -131,8 +136,7 @@ jobs:
       # declaration exists to state out loud.
       #
       # No `continue-on-error`, no trailing `|| true` and no `if:`: a gate that cannot fail the job
-      # is a report again. Zero-dependency node, like the five gates above, so it runs before
-      # install.
+      # is a report again. Zero-dependency node, like the gates above.
       - run: node scripts/drift-check.js
       # THE DOCS-CONTENT LINK CHECK, the one the shared CI runs for a library that opts in with
       # `check-docs-content`. This repository does not call the shared CI (see the note above), so
@@ -141,8 +145,7 @@ jobs:
       # release packs for docs.cosyte.com would break the site's build. The checker is one
       # zero-dependency file, fetched at the commit the other shared-workflow pins here name and
       # checked against the SHA-256 below before it runs, so a changed file fails the job. Moving
-      # the pin means changing both values together. Before install, like the gates above: it reads
-      # a directory and needs nothing installed.
+      # the pin means changing both values together. It reads a directory and needs nothing installed.
       - name: docs-content links, images and sidebar ids must resolve
         shell: bash
         env:
@@ -156,6 +159,39 @@ jobs:
             --output "${checker}"
           echo "${CHECKER_SHA256}  ${checker}" | sha256sum --check --strict
           node "${checker}" --repo .
+
+  # Half of `verify` (see there): the root suite, and every check that needs the install but not the
+  # packages' own suites.
+  root-suite:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "24"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The suite reads the history and main's copy of the ratchet files.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      # THE INSTALL-HARDENING GATE, AND IT RUNS BEFORE THE INSTALL IT GUARDS. `minimumReleaseAge`
+      # and `trustPolicy` are the only two things between a compromised release and this runner
+      # during the window between its publication and its removal from the registry, and pnpm 10.34.5
+      # ships BOTH switched off: they are in force here only because pnpm-workspace.yaml says so.
+      # This asks pnpm what it would actually use, compares it to the floor drift-manifest.json
+      # requires, refuses an exemption nobody wrote a reason for, and refuses a pnpm too old to know
+      # the settings at all. Running it AFTER `pnpm install --frozen-lockfile` would report on an
+      # install that had already happened.
+      #
+      # It belongs here rather than only on the release path because `verify`, a REQUIRED status check
+      # in this repo's `config-ci-required-checks` ruleset, fails unless this job succeeds, so this is
+      # a copy that can REFUSE A MERGE. Zero-dependency node.
+      - run: node scripts/install-hardening.mjs
       - run: pnpm install --frozen-lockfile
       # THE STANDARDS PAGES MATCH THEIR RECORDS. docs-content/testing-standard.md and
       # performance-standard.md are written from documentation/decisions/0004 and 0005 by
@@ -165,31 +201,16 @@ jobs:
       - run: node scripts/standards-pages.mjs --check
       # The em-dash brand gate's FILE half also runs in no-emdash.yml, which additionally
       # covers the PR title, body and commit messages and carries the `edited` trigger those
-      # need. It is repeated here for one reason worth stating plainly: `verify` is a REQUIRED
-      # status check in this repo's `config-ci-required-checks` ruleset and `no-emdash` is not,
-      # so without this line the gate would run, be visible, and still not block a merge. Making
-      # it required is a ruleset change; this is the half that can be made blocking from inside
-      # the repo. Cheap enough to run twice (a checkout and one grep).
+      # need. It is repeated here for one reason worth stating plainly: `verify`, which needs this
+      # job, is a REQUIRED status check in this repo's `config-ci-required-checks` ruleset and
+      # `no-emdash` is not, so without this line the gate would run, be visible, and still not
+      # block a merge. Making it required is a ruleset change; this is the half that can be made
+      # blocking from inside the repo. Cheap enough to run twice (a checkout and one grep).
       - run: pnpm check:no-emdash
       - run: pnpm format:check
       - run: pnpm typecheck
       - run: pnpm lint
-      - run: pnpm test
-      # THE COVERAGE RATCHET. `pnpm test` just wrote each package's coverage report; this compares
-      # it with quality-floor.json and fails on any drop below a floor. On a pull request it also
-      # requires every changed line that coverage counts to have run, unless an inline exception
-      # names its reason, lists each exception, and fails when the change lowered or removed a floor
-      # the merge base held (documentation/decisions/0004-the-testing-standard.md).
-      # Mutation is judged in the `mutation` job below, so it is skipped here.
-      - name: Coverage ratchet
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          if [ -n "${BASE_REF}" ]; then
-            pnpm quality:check --base "origin/${BASE_REF}"
-          else
-            pnpm quality:check
-          fi
+      - run: pnpm test:root
       # NOTE: `pnpm test:perf` is deliberately NOT run here. It holds the only tests that read a real
       # clock, and the false-alarm sweeps measured this class of runner firing on a LINEAR workload
       # 4 times in 600 runs and failing to reach steady state in another ~1%, so as a REQUIRED check
@@ -203,6 +224,45 @@ jobs:
       # their published types resolve under every module mode.
       - run: pnpm build
       - run: pnpm attw
+
+  # The other half of `verify` (see there): each package's own suite, and the ratchet that reads the
+  # coverage reports those suites write.
+  package-suites:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ["22", "24"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # The ratchet reads a pull request's changed lines against the merge base.
+          fetch-depth: 0
+      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ matrix.node }}
+          cache: pnpm
+      # Before the install it guards; `root-suite` says why.
+      - run: node scripts/install-hardening.mjs
+      - run: pnpm install --frozen-lockfile
+      - run: pnpm test:packages
+      # THE COVERAGE RATCHET. `pnpm test:packages` just wrote each package's coverage report; this
+      # compares it with quality-floor.json and fails on any drop below a floor. On a pull request it also
+      # requires every changed line that coverage counts to have run, unless an inline exception
+      # names its reason, lists each exception, and fails when the change lowered or removed a floor
+      # the merge base held (documentation/decisions/0004-the-testing-standard.md).
+      # Mutation is judged in the `mutation` job below, so it is skipped here.
+      - name: Coverage ratchet
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if [ -n "${BASE_REF}" ]; then
+            pnpm quality:check --base "origin/${BASE_REF}"
+          else
+            pnpm quality:check
+          fi
 
   # THE attw GATE ON WINDOWS. `@cosyte/script-utils/attw` (the `cosyte-attw` command and every
   # repository's `scripts/attw.mjs`) starts attw, npm and pnpm, and on Windows all three are `.cmd`
