@@ -1,10 +1,12 @@
 name: Perf self-sizing
 
-# The scaling gate's self-sizing, measured on GitHub-hosted runners: five separate jobs, so five
-# separate runners, each run `packages/test-utils/test/perf/timed/self-sizing.test.ts` once. A tiny
-# fixture must be skipped by the unsized gate and measured by the self-sized one, and a quadratic
-# parser must still fail it. Each job's log carries the `self-sizing:` lines with the counts chosen,
-# the base phase before and after, and the ratios.
+# The scaling gate's self-sizing and its self-check, measured on GitHub-hosted runners: five separate jobs, so five
+# separate runners, each run `self-sizing.test.ts` and `self-check.test.ts` in
+# `packages/test-utils/test/perf/timed/` once. A tiny fixture must be skipped by the unsized gate and
+# measured by the self-sized one, and a quadratic parser must still fail it. The self-check, which
+# times its regressed parse on a slice of the inputs, must pass a quadratic plant and refuse a linear
+# one. Each job's log carries the `self-sizing:` and `self-check:` lines with the counts chosen, the
+# base phases and the ratios.
 #
 # Not a required check, and it runs only when the perf kit or its tests change: it reads a real
 # clock, and the reasons `pnpm test:perf` stays out of the required `verify` job (ci.yml) apply here
@@ -47,6 +49,6 @@ jobs:
           node-version: "22"
           cache: pnpm
       - run: pnpm install --frozen-lockfile
-      - name: Self-sizing on a real clock, run ${{ matrix.run }} of 5
+      - name: Self-sizing and the self-check on a real clock, run ${{ matrix.run }} of 5
         working-directory: packages/test-utils
-        run: pnpm exec vitest run --config vitest.perf.config.ts test/perf/timed/self-sizing.test.ts
+        run: pnpm exec vitest run --config vitest.perf.config.ts test/perf/timed/self-sizing.test.ts test/perf/timed/self-check.test.ts

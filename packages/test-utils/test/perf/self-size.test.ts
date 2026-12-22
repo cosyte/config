@@ -376,6 +376,15 @@ describe("self-sizing in the self-check", () => {
     };
   }
 
+  /**
+   * The same with one input on the size axis: the self-check warms one input before it adds more, so
+   * a parse that turns free once warm must not be asked to warm a second time.
+   */
+  function sizedOne(...args: Parameters<typeof sized>): ScalingGateOptions<Sized, number> {
+    const opts = sized(...args);
+    return { ...opts, size: { ...opts.size, inputs: 1 } };
+  }
+
   /** The regression: 2 ms at the base size and `2 * ratio` at 4 times it. */
   const regressed = (clock: FakeClock, ratio: number) =>
     costingParse(clock, (input: Sized) => (input.size === 10 ? 2 : 2 * ratio));
@@ -426,7 +435,7 @@ describe("self-sizing in the self-check", () => {
     const clock = installFakeClock();
     let thrown: Error | undefined;
     try {
-      assertScalingGateFires(sized(clock, undefined, 0.4), {
+      assertScalingGateFires(sizedOne(clock, undefined, 0.4), {
         regressedParse: warmThenFree(clock, 2 + WARMUP_CALLS),
         equals: () => true,
       });
@@ -498,7 +507,7 @@ describe("self-sizing in the self-check", () => {
     // Two calls for the equality check, then the regressed warmup.
     let thrown: Error | undefined;
     try {
-      assertScalingGateFires(sized(clock, true), {
+      assertScalingGateFires(sizedOne(clock, true), {
         regressedParse: warmThenFree(clock, 2 + WARMUP_CALLS),
         equals: () => true,
       });
