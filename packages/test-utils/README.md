@@ -433,7 +433,7 @@ small to show one.
 #### What the self-check costs
 
 The regressed parse is slow on purpose, so on the size axis the self-check times it on a slice of
-the inputs: the first ones that together take 50 ms once warm, chosen by measuring them, and the same
+the inputs: the first ones that together take 100 ms once warm, chosen by measuring them, and the same
 number on the scaled phase. The sizes, the five reps, the warmup, the floor and the ceiling are the
 gate's own, and the clean parse is still checked over every input on both axes. How many inputs an
 axis holds sets how long a phase takes, not its ratio, provided the inputs are alike apart from their

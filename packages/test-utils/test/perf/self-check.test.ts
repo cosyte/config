@@ -68,8 +68,7 @@ describe("assertScalingGateFires: the signal side", () => {
     expect(report.margin).toBe(1.5);
     expect(report.axis).toBe("size");
     expect(report.baseSize).toBe(10);
-    // Three of the four 20 ms inputs are the fewest that take 50 ms.
-    expect(report.inputs).toEqual([3, 3]);
+    expect(report.inputs).toEqual([4, 4]);
     expect(report.samples.base).toHaveLength(PERF_CONTRACT.REPS);
     // The clean precondition was measured and recorded on BOTH axes: 4 inputs x 10 units x 0.2 = 8 ms
     // on each (the count axis's inputs are generated at the same size knob).
@@ -289,29 +288,30 @@ describe("assertScalingGateFires: the slice the regressed parse is timed on", ()
 
   it("times the first inputs that reach the target, the same ones on both phases", () => {
     const clock = installFakeClock();
-    // 8 ms an input: 7 of the 72 are the fewest that take 50 ms.
+    // 8 ms an input: 13 of the 72 are the fewest that take 100 ms.
     const { opts, seen, injection } = sliced(clock, 72, 8, 12);
     const report = assertScalingGateFires(opts, injection);
 
-    expect(SLICE_TARGET_MS).toBe(50);
-    expect(report.inputs).toEqual([7, 7]);
-    expect(report.samples.base).toEqual(Array.from({ length: PERF_CONTRACT.REPS }, () => 56));
-    expect(report.samples.scaled).toEqual(Array.from({ length: PERF_CONTRACT.REPS }, () => 672));
-    expect([...seen.base]).toEqual([0, 1, 2, 3, 4, 5, 6]);
-    expect([...seen.scaled]).toEqual([0, 1, 2, 3, 4, 5, 6]);
+    expect(SLICE_TARGET_MS).toBe(100);
+    expect(report.inputs).toEqual([13, 13]);
+    expect(report.samples.base).toEqual(Array.from({ length: PERF_CONTRACT.REPS }, () => 104));
+    expect(report.samples.scaled).toEqual(Array.from({ length: PERF_CONTRACT.REPS }, () => 1248));
+    const first = Array.from({ length: 13 }, (_v, i) => i);
+    expect([...seen.base]).toEqual(first);
+    expect([...seen.scaled]).toEqual(first);
     // The size is the gate's own, and the diagnostic says what was left out.
     expect(report.baseSize).toBe(10);
     expect(report.diagnostic).toContain(
       "fixture: 72 input(s) @ size 10 vs 40, the sizes this package's real gate uses; " +
-        "the regressed parse timed on the first 7\n",
+        "the regressed parse timed on the first 13\n",
     );
   });
 
   it("chooses by measured work: a slower parse needs fewer inputs", () => {
     const clock = installFakeClock();
-    const slow = sliced(clock, 72, 60, 12);
+    const slow = sliced(clock, 72, 120, 12);
     expect(assertScalingGateFires(slow.opts, slow.injection).inputs).toEqual([1, 1]);
-    const fast = sliced(clock, 72, 1, 12);
+    const fast = sliced(clock, 72, 2, 12);
     expect(assertScalingGateFires(fast.opts, fast.injection).inputs).toEqual([50, 50]);
   });
 
@@ -325,9 +325,9 @@ describe("assertScalingGateFires: the slice the regressed parse is timed on", ()
 
   it("reaches the caller's own target when that is the higher one", () => {
     const clock = installFakeClock();
-    const { opts, injection } = sliced(clock, 72, 8, 12, { targetMs: 100 });
+    const { opts, injection } = sliced(clock, 72, 8, 12, { targetMs: 200 });
     const report = assertScalingGateFires(opts, injection);
-    expect(report.inputs).toEqual([13, 13]);
+    expect(report.inputs).toEqual([25, 25]);
     expect(report.passes).toBe(1);
   });
 
