@@ -1431,8 +1431,8 @@ function readPathspec(spec) {
  * `trackedEntriesUnder` for one run, answered from a single listing of the index.
  *
  * ONE GIT PROCESS RATHER THAN ONE PER QUESTION. A run asks what is tracked under each surface path
- * and under each source pass's paths, about ten questions, and starting a process is most of what
- * the gate costs on Windows. The whole index is listed once and the pathspecs are read here.
+ * and under each source pass's paths, about ten questions, and starting a process is slow on Windows.
+ * The whole index is listed once and the pathspecs are read here.
  *
  * GIT STAYS THE AUTHORITY ON WHAT A PATHSPEC MEANS. A question is answered here only when every
  * pathspec in it is one {@link readPathspec} reads exactly as git does. Any other, and every question
