@@ -1423,7 +1423,7 @@ function readPathspec(spec) {
   }
   const pattern = spec.replace(SIMPLE_EXCLUDE, "");
   if (!SIMPLE_PATTERN.test(pattern)) return null;
-  const escaped = pattern.replace(/[+.]/g, "\\$&").replace(/\*+/g, ".*");
+  const escaped = pattern.replace(/[\\^$.|?+()[\]{}]/g, "\\$&").replace(/\*+/g, ".*");
   const fits = new RegExp(`^${escaped}$`, "s");
   return {
     exclude: pattern !== spec,
