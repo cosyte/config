@@ -1314,23 +1314,12 @@ function gitOrNull(root, args, encoding = "utf8") {
     return execFileSync("git", ["-C", root, ...args], {
       encoding,
       stdio: ["ignore", "pipe", "pipe"],
+      // Node's own limit is 1 MiB, which the listing of a whole index can pass.
+      maxBuffer: 256 * 1024 * 1024,
     });
   } catch {
     return null;
   }
-}
-
-/** The tracked paths under one or more pathspecs, NUL-separated so a quoted name cannot be lost. */
-function trackedUnder(root, paths) {
-  const out = gitOrNull(root, ["ls-files", "-z", "--", ...paths], "utf8");
-  if (out === null) return null;
-  return out.split("\0").filter((entry) => entry !== "");
-}
-
-/** The tracked paths under some pathspecs, as a set, or `null` when git failed. */
-function tracedPaths(root, paths) {
-  const listed = trackedUnder(root, paths);
-  return listed === null ? null : new Set(listed);
 }
 
 /** The exclude pathspecs among a caller's paths: `:(exclude)...`, `:!...` and `:^...`. */
@@ -1377,8 +1366,10 @@ export function classifyTrackedMode(mode) {
  * never opened the file. Git's index already says which entries are gitlinks, which are symbolic
  * links and which are regular blobs, and it says so AS PART OF the enumeration.
  *
+ * NUL-separated, so a name git would quote cannot be lost.
+ *
  * @param {string} root - Repository top level.
- * @param {string[]} paths - Pathspecs.
+ * @param {string[]} paths - Pathspecs. None lists the whole index.
  * @returns {{ mode: string, path: string }[] | null} The entries, or `null` when git failed.
  */
 function trackedEntriesUnder(root, paths) {
@@ -1394,6 +1385,77 @@ function trackedEntriesUnder(root, paths) {
     entries.push({ mode: record.slice(0, 6), path: record.slice(tab + 1) });
   }
   return entries;
+}
+
+/**
+ * The path patterns whose meaning to git is settled without asking it: ASCII letters, digits, a few
+ * marks and `*`, in non-empty segments with no `.` or `..` among them. Anything else (`?`, `[`, a
+ * backslash, a trailing slash, another kind of magic) is git's to read.
+ */
+const SIMPLE_PATTERN = /^(?!(?:.*\/)?\.{1,2}(?:\/|$))[\w@+,=. *-]+(?:\/[\w@+,=. *-]+)*$/;
+
+/** The one `:(glob)` shape this reads: {@link DEFAULT_SOURCE_PATHSPECS}. */
+const SIMPLE_GLOB = /^:\(glob\)(\w+)\/\*\*\/\*\.(\w+)$/;
+
+/** An exclude pathspec. After `:!` and `:^` git reads some marks as more magic, so only a letter,
+ * a digit or a dot may follow. */
+const SIMPLE_EXCLUDE = /^(?::\(exclude\)|:[!^](?=[A-Za-z0-9.]))/;
+
+/**
+ * One pathspec as a test of a tracked path, or `null` when it is not simple enough to read here.
+ *
+ * A pattern matches the path it spells, everything under it, and, `*` standing for any run of
+ * characters with slashes among them, every path it fits whole. In the `:(glob)` form a lone `*`
+ * stops at a slash.
+ *
+ * @param {string} spec
+ * @returns {{ exclude: boolean, test: (path: string) => boolean } | null}
+ */
+function readPathspec(spec) {
+  const glob = SIMPLE_GLOB.exec(spec);
+  if (glob !== null) {
+    const fits = new RegExp(`^${glob[1]}/(?:.*/)?[^/]*\\.${glob[2]}$`, "s");
+    return { exclude: false, test: (path) => fits.test(path) };
+  }
+  const pattern = spec.replace(SIMPLE_EXCLUDE, "");
+  if (!SIMPLE_PATTERN.test(pattern)) return null;
+  const escaped = pattern.replace(/[\\^$.|?+()[\]{}]/g, "\\$&").replace(/\*+/g, ".*");
+  const fits = new RegExp(`^${escaped}$`, "s");
+  return {
+    exclude: pattern !== spec,
+    test: (path) => path === pattern || path.startsWith(`${pattern}/`) || fits.test(path),
+  };
+}
+
+/**
+ * `trackedEntriesUnder` for one run, answered from a single listing of the index.
+ *
+ * ONE GIT PROCESS RATHER THAN ONE PER QUESTION. A run asks what is tracked under each surface path
+ * and under each source pass's paths, about ten questions, and starting a process is slow on Windows.
+ * The whole index is listed once and the pathspecs are read here.
+ *
+ * GIT STAYS THE AUTHORITY ON WHAT A PATHSPEC MEANS. A question is answered here only when every
+ * pathspec in it is one {@link readPathspec} reads exactly as git does. Any other, and every question
+ * after a failed listing, goes to git.
+ *
+ * @param {string} root - Repository top level.
+ * @returns {(paths: string[]) => { mode: string, path: string }[] | null}
+ */
+function trackedIndex(root) {
+  const all = trackedEntriesUnder(root, []);
+  if (all === null) return (paths) => trackedEntriesUnder(root, paths);
+  return (paths) => {
+    const specs = paths.map(readPathspec);
+    if (specs.includes(null)) return trackedEntriesUnder(root, paths);
+    const included = specs.filter((spec) => !spec.exclude);
+    const excluded = specs.filter((spec) => spec.exclude);
+    return all.filter(
+      ({ path }) =>
+        // Exclude pathspecs alone are taken from everything, as git takes them.
+        (included.length === 0 || included.some((spec) => spec.test(path))) &&
+        !excluded.some((spec) => spec.test(path)),
+    );
+  };
 }
 
 /**
@@ -1973,10 +2035,12 @@ export function runInternalRefsScan(config) {
     );
   }
 
+  const trackedUnder = trackedIndex(root);
+
   // Every named surface path must still be tracked. Without this, renaming or removing a page
   // makes the gate scan less and still print OK.
   for (const path of resolved.surfacePaths) {
-    const tracked = trackedUnder(root, [path]);
+    const tracked = trackedUnder([path]);
     if (tracked === null) {
       return refuse(`git could not enumerate the surface path '${path}'.`);
     }
@@ -2015,7 +2079,7 @@ export function runInternalRefsScan(config) {
     );
   }
 
-  const enumerated = trackedEntriesUnder(root, resolved.surfacePaths);
+  const enumerated = trackedUnder(resolved.surfacePaths);
   if (enumerated === null) return refuse("git could not enumerate the public surface.");
   if (enumerated.length === 0) {
     return refuse(
@@ -2026,7 +2090,7 @@ export function runInternalRefsScan(config) {
 
   // The default surface joins what the caller named. A path both name is read once, and a path
   // the caller's own `surfacePaths` leaves out with an exclude pathspec is left out here too.
-  const defaultEntries = trackedEntriesUnder(root, [
+  const defaultEntries = trackedUnder([
     ...DEFAULT_SURFACE_PATHS,
     ...excludePathspecs(resolved.surfacePaths),
   ]);
@@ -2151,7 +2215,7 @@ export function runInternalRefsScan(config) {
       );
     }
 
-    const sourceTracked = trackedEntriesUnder(root, resolved.sourceDocComments.paths);
+    const sourceTracked = trackedUnder(resolved.sourceDocComments.paths);
     if (sourceTracked === null || sourceTracked.length === 0) {
       return refuse(
         `no tracked source files under ${resolved.sourceDocComments.paths.join(", ")} to scan for ` +
@@ -2226,7 +2290,7 @@ export function runInternalRefsScan(config) {
       );
     }
 
-    const literalTracked = trackedEntriesUnder(root, resolved.sourceStringLiterals.paths);
+    const literalTracked = trackedUnder(resolved.sourceStringLiterals.paths);
     if (literalTracked === null || literalTracked.length === 0) {
       return refuse(
         `no tracked source files under ${resolved.sourceStringLiterals.paths.join(", ")} to scan ` +
@@ -2277,20 +2341,22 @@ export function runInternalRefsScan(config) {
   // An exclude pathspec the caller wrote for one of its own source passes (dicom leaves its
   // generated dictionary out of the literal pass) holds for the matching default pass as well, so
   // an exclusion stays one reviewed line in the repository's configuration.
-  const defaultSource = trackedEntriesUnder(root, DEFAULT_SOURCE_PATHSPECS);
-  const commentPaths = tracedPaths(root, [
+  const defaultSource = trackedUnder(DEFAULT_SOURCE_PATHSPECS);
+  const commentSource = trackedUnder([
     ...DEFAULT_SOURCE_PATHSPECS,
     ...excludePathspecs(resolved.sourceDocComments.paths),
   ]);
-  const literalPaths = tracedPaths(root, [
+  const literalSource = trackedUnder([
     ...DEFAULT_SOURCE_PATHSPECS,
     ...excludePathspecs(resolved.sourceStringLiterals.paths),
   ]);
   /* v8 ignore start -- every caller pathspec was listed above; only a git failing mid-run lands here */
-  if (defaultSource === null || commentPaths === null || literalPaths === null) {
+  if (defaultSource === null || commentSource === null || literalSource === null) {
     return refuse("git could not enumerate the source and test files.");
   }
   /* v8 ignore stop */
+  const commentPaths = new Set(commentSource.map((entry) => entry.path));
+  const literalPaths = new Set(literalSource.map((entry) => entry.path));
   const commentLines = [];
   const commentParagraphs = [];
   const defaultLiterals = [];
