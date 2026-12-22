@@ -87,10 +87,10 @@ import {
 /**
  * How long the regressed base phase must take, in milliseconds, before the self-check stops adding
  * inputs to it: **100**, twice the contract's `WARMUP_BATCH_MS`. Measured on GitHub-hosted runners
- * over the nine self-checks of two packages. On quiet runners 20, 50, 100 and 200 ms and the whole
- * corpus all read alike. With half the cores kept busy by other processes, 50 ms read under the
- * ceiling in 3 of 89 readings, 100 ms in none of 90, and the whole corpus in 1 of 88: too short a
- * phase lets a neighbor's burst cover every rep of one phase and none of the other.
+ * over the nine self-checks of two packages, on a real quadratic. On quiet runners 20, 50, 100 and
+ * 200 ms and the whole corpus read alike. With other processes keeping half or all of the cores
+ * busy, a 50 ms phase read under the ceiling in 12 of 177 readings, 100 ms in 1 of 176, 200 ms in 1
+ * of 172 and the whole corpus in 1 of 157. So 100 is the shortest that is as steady as the whole.
  *
  * @internal
  */
