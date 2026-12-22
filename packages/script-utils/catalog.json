@@ -20,7 +20,7 @@
       "name": "@cosyte/mllp",
       "slug": "mllp",
       "description": "MLLP transport for HL7 v2 in Node.js and TypeScript: client and server, framing, ACK correlation, auto-reconnect, TLS, and an in-memory transport for tests.",
-      "line": "0.1",
+      "line": "0.2",
       "engines": {
         "node": ">=22.0.0"
       },
@@ -95,7 +95,7 @@
       "name": "@cosyte/astm",
       "slug": "astm",
       "description": "ASTM parser, serializer, and builder for Node.js and TypeScript: lenient on parse, with a builder that writes spec-clean records.",
-      "line": "0.2",
+      "line": "0.3",
       "engines": {
         "node": ">=22.0.0"
       },
@@ -195,7 +195,7 @@
       "name": "@cosyte/dates",
       "slug": "dates",
       "description": "Date and time utilities for the @cosyte/* healthcare parsers: precision-preserving conversion and validation that never guesses a timezone.",
-      "line": "0.2",
+      "line": "0.3",
       "engines": {
         "node": ">=22.0.0"
       },
