@@ -278,20 +278,19 @@ jobs:
           BASE_REF: ${{ github.base_ref }}
         run: pnpm exec cosyte-ratchet check --skip coverage --base "origin/${BASE_REF}"
 
-  # Lints every workflow here with the official actionlint, installed the way the shared cosyte/.github
-  # CI installs it: rhysd/actionlint's release binary at the version below, checked against the
-  # SHA-256 below before it is unpacked, so a changed asset fails the job. The pair is the one the
-  # shared `actionlint` job pins (cosyte/.github#93); moving to a new version means changing both
-  # values together, here and there. Dependabot cannot see this pin.
+  # Lints every workflow here with the official actionlint, installed by the shared action
+  # `actionlint-install` in cosyte/.github: rhysd/actionlint's release binary, checked against one
+  # SHA-256 before it is unpacked, so a changed asset fails the job. The version and the SHA-256 live
+  # in that action alone.
   #
   # NOT reviewdog/action-actionlint: from v1.75.0 that action installs actionlint by piping a fork's
   # script to bash, so the org does not use it, and dependabot.yml ignores it. NOT the shared workflow
   # either: its `actionlint` job is one job of the shared `ci.yml`, which this repository does not call
-  # (see the note above), so the same steps run here, inline, as in marketing#82.
+  # (see the note above), so the job is written here.
   #
   # The job fails on actionlint's own exit status, over every tracked workflow file. shellcheck is
   # preinstalled on the hosted runner, and actionlint silently skips its shell checks without it, so
-  # the install step refuses to continue when it is missing.
+  # the shared action fails when it is missing.
   #
   # A REQUIRED CHECK: `config-ci-required-checks` names `actionlint`. The job id is the context, so
   # renaming it strands every pull request until the ruleset is changed to match. No path filter, so
@@ -299,25 +298,13 @@ jobs:
   actionlint:
     runs-on: ubuntu-latest
     timeout-minutes: 5
-    env:
-      ACTIONLINT_VERSION: "1.7.12"
-      ACTIONLINT_SHA256: "8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
 
-      - name: Install actionlint at the pinned version and checksum
-        shell: bash
-        run: |
-          set -euo pipefail
-          tarball="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
-          curl -fsSL --retry 3 -o "${RUNNER_TEMP}/${tarball}" \
-            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${tarball}"
-          echo "${ACTIONLINT_SHA256}  ${RUNNER_TEMP}/${tarball}" | sha256sum -c -
-          tar -xzf "${RUNNER_TEMP}/${tarball}" -C "${RUNNER_TEMP}" actionlint
-          "${RUNNER_TEMP}/actionlint" --version
-          shellcheck --version
+      - name: Install actionlint
+        uses: cosyte/.github/.github/actions/actionlint-install@8c4385954cad27276f39241deb085b397e9cf837 # workflows-2026-11-29-8c4385954cad
 
       - name: actionlint over .github/workflows/
         shell: bash
