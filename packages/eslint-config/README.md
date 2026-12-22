@@ -107,6 +107,9 @@ The factory is `cosyte(tsconfigRootDir, opts?)`:
 export default cosyte(import.meta.dirname, { library: false });
 ```
 
+An export tagged `@internal` or `@private` needs no `@example`. The tag counts only when it starts its
+own line in the doc comment: written after other text on a line, it is part of that text.
+
 ## Compatibility
 
 ESLint 10 flat config, built on the unified `typescript-eslint` package at

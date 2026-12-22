@@ -3,6 +3,38 @@ import jsdoc from "eslint-plugin-jsdoc";
 import prettierConfig from "eslint-config-prettier";
 import tseslint from "typescript-eslint";
 
+/** What `jsdoc/require-example` says when a doc comment has no `@example`. */
+const MISSING_EXAMPLE = "Missing JSDoc @example declaration.";
+
+/**
+ * `jsdoc/require-example` with one more sentence on that message: a tag counts only where it starts
+ * its own line, so an `@internal` written after other text on a line exempts nothing, and the
+ * plugin's own message gives no hint of it. What the rule reports, where, and its fix are the
+ * plugin's.
+ *
+ * The rule is replaced on the plugin object itself rather than on a copy: ESLint refuses a config
+ * that registers two different objects as `jsdoc`, so a copy would break a consumer that also
+ * registers the plugin in its own config object.
+ */
+const requireExample = jsdoc.rules["require-example"];
+jsdoc.rules["require-example"] = {
+  ...requireExample,
+  create(context) {
+    const report = (descriptor) =>
+      context.report(
+        descriptor.message === MISSING_EXAMPLE
+          ? {
+              ...descriptor,
+              message:
+                `${MISSING_EXAMPLE} An @internal tag exempts an export only when the tag starts ` +
+                "its own line in the doc comment.",
+            }
+          : descriptor,
+      );
+    return requireExample.create(Object.create(context, { report: { value: report } }));
+  },
+};
+
 /**
  * Shared ESLint flat config for `@cosyte/*` packages.
  *
