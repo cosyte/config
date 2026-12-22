@@ -2578,6 +2578,11 @@ const NON_BLOCK = fsConstants.O_NONBLOCK ?? 0;
  * directory on its path swapped for a link to somewhere else. A mismatch is a read failure, so it
  * refuses like any other.
  *
+ * THE KIND IS ASKED AS WELL AS THE IDENTITY, because the identity alone does not settle it: a
+ * filesystem gives a removed file's inode number to the next entry it makes, and a file replaced
+ * between its listing and its `lstat` is pinned as whatever replaced it. A FIFO with no writer then
+ * reads as no bytes at all, and no bytes is a clean file.
+ *
  * @param {string} abs
  * @param {import("node:fs").BigIntStats | string | undefined} pin What `lstatPin` answered when
  *   the file was checked.
@@ -2600,7 +2605,7 @@ function readPinned(abs, pin) {
   try {
     const now = fstatSync(fd, { bigint: true });
     // Stryker disable next-line ConditionalExpression: a device differs only across filesystems, which no test can arrange under the same inode number.
-    if (now.dev !== pin.dev || now.ino !== pin.ino) {
+    if (!now.isFile() || now.dev !== pin.dev || now.ino !== pin.ino) {
       throw new Error("the file changed between the check and the read, so it was not read");
     }
     return readFileSync(fd);

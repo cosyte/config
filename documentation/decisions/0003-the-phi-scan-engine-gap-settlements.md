@@ -78,6 +78,8 @@ one whose `lstat` fails otherwise (`EACCES` under an unsearchable directory) ref
 state under a root does. Every read the walk, this route and a named path take is pinned: the file
 is opened without following a final link and its `fstat` must match the device and inode that were
 checked, so a link swapped in between the check and the read is refused rather than read.
+Amended 2026-12-22: the `fstat` must also say a regular file. A FIFO that took over the checked
+inode matched, and with no writer it read as an empty file, which is a clean one.
 `--staged` is untouched: it keeps its own scope, which is what a COMMIT is blocked on.
 
 ### 3. The remaining absences (AC-11, AC-13, AC-14, AC-15, AC-18)
