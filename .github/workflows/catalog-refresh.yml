@@ -13,8 +13,12 @@ name: Catalog refresh
 # limited to this repository with contents:write and pull-requests:write, reaches only the steps
 # that push and open the pull request, and is revoked when the job ends.
 #
-# WITHOUT THE SECRETS THE RUN SKIPS. When either secret is unset, the first step says so in a
-# notice and every later step is skipped, so the run is green and does nothing.
+# WITHOUT THE SECRETS THE RUN STILL COMPARES. When either secret is unset, no pull request can be
+# opened, so the run asks the read-only question instead (`node scripts/catalog.mjs check --npm`,
+# what `catalog-freshness.yml` runs): green when the catalog is current, red when it is behind npm,
+# with an error that names the unset secrets and the command that fixes it by hand. A comparison
+# that could not be made is red too. That step is given the names of the unset secrets and no
+# credential. It used to skip and stay green, which hid a stale catalog.
 on:
   schedule:
     - cron: "47 7 * * *"
@@ -40,29 +44,50 @@ jobs:
       BRANCH: chore/catalog-refresh
       CHANGESET: .changeset/catalog-refresh-from-npm.md
     steps:
-      - name: Skip when the App's secrets are not set
+      - name: Read whether the App's secrets are set
         id: secrets
         env:
           APP_ID: ${{ secrets.COSYTE_CATALOG_APP_ID }}
           APP_KEY: ${{ secrets.COSYTE_CATALOG_APP_KEY }}
         run: |
-          if [ -n "$APP_ID" ] && [ -n "$APP_KEY" ]; then
+          missing=""
+          [ -n "$APP_ID" ] || missing="COSYTE_CATALOG_APP_ID"
+          [ -n "$APP_KEY" ] || missing="${missing:+$missing and }COSYTE_CATALOG_APP_KEY"
+          if [ -z "$missing" ]; then
             echo "ready=true" >> "$GITHUB_OUTPUT"
           else
-            echo "::notice title=Catalog refresh skipped::COSYTE_CATALOG_APP_ID or COSYTE_CATALOG_APP_KEY is not set, so no pull request can be opened. Nothing was read or written."
             echo "ready=false" >> "$GITHUB_OUTPUT"
+            echo "missing=$missing" >> "$GITHUB_OUTPUT"
           fi
 
-      - if: steps.secrets.outputs.ready == 'true'
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           ref: main
           persist-credentials: false
 
-      - if: steps.secrets.outputs.ready == 'true'
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22.14"
+
+      - name: Compare the catalog with npm when no pull request can be opened
+        if: steps.secrets.outputs.ready == 'false'
+        env:
+          MISSING: ${{ steps.secrets.outputs.missing }}
+        run: |
+          status=0
+          node scripts/catalog.mjs check --npm || status=$?
+          case "$status" in
+            0)
+              echo "::notice title=Catalog current::The catalog matches every library's latest npm release. This run could not have opened a pull request: not set in this repository: $MISSING."
+              ;;
+            1)
+              echo "::error title=Catalog stale::The catalog is behind npm, and this run cannot open the pull request that fixes it: not set in this repository: $MISSING. Set what is missing and run this workflow again, or fix it by hand: run 'node scripts/catalog.mjs write --npm' and open a pull request with the result and a patch changeset for @cosyte/script-utils."
+              ;;
+            *)
+              echo "::error title=Catalog not compared::'node scripts/catalog.mjs check --npm' could not run (exit $status), so whether the catalog is current is unknown. This run could not have opened a pull request either: not set in this repository: $MISSING."
+              ;;
+          esac
+          exit "$status"
 
       - name: Regenerate the catalog from every library's latest npm release
         id: catalog
