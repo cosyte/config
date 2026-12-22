@@ -1,5 +1,11 @@
 # Changelog
 
+## 0.1.21
+
+### Patch Changes
+
+- 0fb7aa4: The library catalog (`catalog.json`) now matches each library's latest release on npm: its description, release line and engines range.
+
 ## 0.1.20
 
 ### Patch Changes
