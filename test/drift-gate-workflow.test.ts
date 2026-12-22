@@ -203,9 +203,8 @@ describe("AC11: the drift check runs in the required job with its exit status bi
   it("runs before the install it does not need, like the other zero-dependency gates", () => {
     const runs = stepsOf(CI, REQUIRED_JOB).map((step) => step.keys["run"] ?? "");
     const gate = runs.findIndex((run) => run.includes(GATE_SCRIPT));
-    const install = runs.findIndex((run) => run.includes("pnpm install"));
     expect(gate).toBeGreaterThanOrEqual(0);
-    expect(install).toBeGreaterThan(gate);
+    expect(runs.slice(0, gate).filter((run) => run.includes("pnpm install"))).toEqual([]);
   });
 
   it("REFUSES a workflow where the step was deleted", () => {
