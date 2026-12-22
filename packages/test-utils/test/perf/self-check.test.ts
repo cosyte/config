@@ -68,7 +68,8 @@ describe("assertScalingGateFires: the signal side", () => {
     expect(report.margin).toBe(1.5);
     expect(report.axis).toBe("size");
     expect(report.baseSize).toBe(10);
-    expect(report.inputs).toEqual([4, 4]);
+    // Three of the four 20 ms inputs are the fewest that take 50 ms.
+    expect(report.inputs).toEqual([3, 3]);
     expect(report.samples.base).toHaveLength(PERF_CONTRACT.REPS);
     // The clean precondition was measured and recorded on BOTH axes: 4 inputs x 10 units x 0.2 = 8 ms
     // on each (the count axis's inputs are generated at the same size knob).
