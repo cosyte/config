@@ -78,7 +78,7 @@
     "@cosyte/prettier-config": "workspace:^",
     "@cosyte/tsconfig": "workspace:^",
     "@cosyte/tsup-config": "workspace:^",
-    "@mdx-js/mdx": "3.1.1",
-    "@types/node": "^22.20.7"
+    "@mdx-js/mdx": "3.2.0",
+    "@types/node": "^22.20.8"
   }
 }
